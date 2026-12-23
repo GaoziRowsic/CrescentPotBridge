@@ -1,0 +1,597 @@
+=== CrescentPotBridge v1.0.0.0 (public sanitized) Release Build & Full Test Validation ===
+Timestamp: 2026-12-23 21:47:42 +08:00
+SDK: <dotnet-sdk>
+Runtime: dotnet
+DalamudLibPath: <dalamud-api15>
+TargetFramework: net10.0-windows | Platform: x64 | Dalamud API: 15
+
+--- 1. Build Plugin (Release, net10.0-windows, x64) ---
+<dotnet-sdk> message NETSDK1057: 你正在使用 .NET 的预览版。请参阅 https://aka.ms/dotnet-support-policy [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+<repo>/CrescentPotBridge/Plugin.cs(129,37): warning CS0618: “ReadOnlySeString.ExtractText()”已过时:“Use ToString()” [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+<repo>/CrescentPotBridge/Plugin.cs(159,20): warning CS0618: “ReadOnlySeString.ExtractText()”已过时:“Use ToString()” [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+<repo>/CrescentPotBridge/Plugin.Currency.cs(45,84): warning CS0618: “ReadOnlySeString.ExtractText()”已过时:“Use ToString()” [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+  CrescentPotBridge -> <repo>/CrescentPotBridge/bin/Release/net10.0-windows/CrescentPotBridge.dll
+
+已成功生成。
+
+<repo>/CrescentPotBridge/Plugin.cs(129,37): warning CS0618: “ReadOnlySeString.ExtractText()”已过时:“Use ToString()” [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+<repo>/CrescentPotBridge/Plugin.cs(159,20): warning CS0618: “ReadOnlySeString.ExtractText()”已过时:“Use ToString()” [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+<repo>/CrescentPotBridge/Plugin.Currency.cs(45,84): warning CS0618: “ReadOnlySeString.ExtractText()”已过时:“Use ToString()” [<repo>/CrescentPotBridge/CrescentPotBridge.csproj]
+    3 个警告
+    0 个错误
+
+已用时间 00:00:05.09
+Plugin Release Build ExitCode: 0
+
+--- 2. Build Tests (Release) ---
+<dotnet-sdk> message NETSDK1057: 你正在使用 .NET 的预览版。请参阅 https://aka.ms/dotnet-support-policy [<repo>/CrescentPotBridge.Tests/CrescentPotBridge.Tests.csproj]
+  CrescentPotBridge.Tests -> <repo>/CrescentPotBridge.Tests/bin/Release/net10.0/CrescentPotBridge.Tests.dll
+
+已成功生成。
+    0 个警告
+    0 个错误
+
+已用时间 00:00:02.19
+Tests Release Build ExitCode: 0
+
+--- 3. Run All Automated Tests (Release) ---
+PASS retired travel mode becomes a fixed island with existing search settings
+PASS only two cycle modes exist and retired settings upgrade once
+PASS comparison retry setting round trips and rejects invalid limits
+PASS version six modes retain their persisted values and treasure controller
+PASS pre-version-six loop migrates to the fixed cycle
+PASS route inventory and original multi-segment teleports
+PASS eight direction hints and found text
+PASS Linker prediction follows latest spawn and next side
+PASS Linker unobserved side can follow a known spawn
+PASS Linker unknown, future, stale, duplicate IDs and old alive flags rejected
+PASS preconditions produce no game commands
+PASS NaN, infinity and invalid timing rejected
+PASS Bocchi receives battle ownership only at the actual pot
+PASS actual fate overrides a wrong predicted side
+PASS stopped nav without actual arrival retries then faults
+PASS route hints do not recursively restart direction dispatch
+PASS old run and old probe cannot trigger a chest interaction
+PASS found reveal must produce an actual coffer before being counted
+PASS moving away from an opening coffer does not count object unload as success
+PASS single-round end-to-end without XML or SND
+PASS reroll returns to crystal and switches to reroll route pool
+PASS danger abandon does not navigate to dangerous candidates
+PASS danger manual only approaches a safe point and accepts manual found event
+PASS no item reply retries are finite
+PASS Bocchi stop request alone cannot hand over to treasure navigation
+PASS death and logout clean up only owned operations
+PASS loop limit and island state reset
+PASS farmer module enable flag does not imply active automation
+PASS startup takes over active Bocchi and waits for fresh stop completion
+PASS already stopped Bocchi does not require a nonexistent repeated off message
+PASS world startup follows city crystal then village then DR entry
+PASS travel idle alone cannot substitute for actual city or village arrival
+PASS city arrival far from a crystal cannot trigger aethernet
+PASS village startup skips Lifestream completely
+PASS island startup skips both Lifestream and DR entry
+PASS stopping owned world travel aborts it once and never appends entry
+PASS unexpected zone during village travel faults instead of entering
+PASS default lead reaches the pot before FATE without enabling Bocchi
+PASS preposition waits until the configured departure threshold
+PASS Linker tracker hash refresh resamples instead of faulting or using the old side
+PASS continuous tracker changes including a missing key cannot dispatch stale travel
+PASS actual FATE can override a pending Linker resample immediately
+PASS Bocchi chest setting changed while waiting blocks battle handoff
+PASS village north selection enters north and hands the northern fate to Bocchi
+PASS world north selection travels through city and village then enters north
+PASS already in selected north duty never re-enters or runs south routes
+PASS selecting the other island while in a duty rejects before takeover
+PASS north entry requires ready actual north territory and faults on wrong duty
+PASS manually chosen 75 second lead controls departure instead of the default
+PASS zero second manual lead waits until the estimated refresh
+PASS Bocchi controller continues through FATE end without assistant treasure operations
+PASS first coffer report with active treasure status cannot interrupt a reroll
+PASS delegated completion requires ten stable seconds and a fresh stop acknowledgement
+PASS missing completion log times out in the island instead of guessing success
+PASS Bocchi failure or unreadable completion log stops without automatic exit
+PASS delegated loop clears the previous round completion observation
+PASS already at pot center skips unnecessary DR teleport before delegation
+PASS Bocchi and legacy settings enforce distinct treasure ownership
+PASS Bocchi log observer rejects history, other sources, wrong fates and orphan finishes
+PASS Bocchi log observer tolerates partial lines and large unrelated diagnostics
+PASS Bocchi log rotation preserves the active run and file failure is explicit
+PASS north prediction consumes northern timers without mixing southern records
+PASS north prepositions before the event and does not enable Bocchi early
+PASS native north fate overrides the opposite predicted side and ignores south events
+PASS northern legacy routes are rejected before any operation
+PASS north requires both northern pot flags and accepts them when enabled
+PASS north completion and re-entry stay in the chosen northern duty
+PASS northern log observation accepts only the armed northern pot
+PASS fixed cycle with zero retries drains Bocchi then waits in the same island without entering or leaving
+PASS fixed cycle with zero retries waits for fresh timer history instead of replaying an old prediction
+PASS stay round limit stops in the island and explicit exit still leaves
+PASS north fixed cycle with zero retries preserves the northern zone for the next timer
+PASS unreachable pad diagnostics survive later hints and successful completion
+PASS single cycle stays when remaining wait is below the user threshold
+PASS single cycle exhausts exactly the selected retry count and remains active
+PASS zero fixed-island retries keeps waiting rather than stopping
+PASS time spent reentering is not mistaken for a better island
+PASS earlier absolute spawn accepts the improved island even above threshold
+PASS missing Linker data never triggers speculative reentry
+PASS old or incomplete timer data cannot trigger adaptive exit
+PASS reentry waits for ten seconds then a second stable Linker reading
+PASS changing Linker fingerprints do not authorize adaptive exit
+PASS stale Linker alive flag does not hide a long wait
+PASS adaptive evaluation gives actual FATE priority over a long wait
+PASS a FATE appearing while preparing to leave cancels automatic reentry
+PASS active first treasure and rerolls cannot enter adaptive evaluation
+PASS late treasure status blocks an already prepared exit and renews quiet time
+PASS Bocchi stop acknowledgement and navigation idle are required before evaluation
+PASS north fixed-island retries reenter north and retain active loop
+PASS adaptive retry exhaustion ignores the old wait timeout
+PASS manual finish request stays queued while delegated treasure remains active
+PASS invalid adaptive settings and unmigrated legacy value issue no commands
+PASS explicit completed-round limit still ends in island before adaptive retries
+PASS manual exit during adaptive evaluation does not double count completed treasure
+PASS retry allowance resets after the next completed treasure without stopping
+PASS migrated travel settings retry the chosen island and stay there after exhaustion
+PASS first village entry evaluates the long wait before fighting any pot
+PASS first north entry evaluates its own northern timers
+PASS starting inside an island also applies the first wait assessment
+PASS world startup assesses the wait after city village and entry are verified
+PASS short wait on first entry keeps the current island without a retry
+PASS initial long wait retries remain finite across reentries without a completed pot
+PASS zero first-entry retry budget leaves the plugin running in the island
+PASS an already running actual pot wins over initial long-wait assessment
+PASS first assessment cannot leave while new treasure status is present
+PASS missing timers on first entry never authorize automatic exit
+PASS first assessment still requires time for new-zone cache and stable repeated data
+PASS manual cancel during the first assessment exits without a fictitious completed round
+PASS pot completed en route cancels old navigation and reassesses without counting treasure
+PASS northern FATE completed en route also returns to northern timer evaluation
+PASS brief FATE disappearance while travelling does not discard the active target
+PASS predicted preposition is never mistaken for an expired actual FATE
+PASS FATE appearance then disappearance during preposition is remembered
+PASS treasure status blocks missed-event reentry even before combat handoff
+PASS combat and casting defer the missed-event reassessment
+PASS FATE completed during island teleport is reassessed after confirmed arrival
+PASS missed FATE after battle handoff remains under the treasure completion flow
+PASS a newly active opposite pot redirects instead of triggering missed-event reentry
+PASS a missed event does not reset an exhausted initial retry allowance
+PASS an externally running Bocchi blocks missed-event navigation takeover
+PASS DR island ID parser accepts localized decimal IDs and rejects unknown or malformed values
+PASS first confirmed island is counted once only after arrival and stable readings
+PASS returning to the same island increments the current island count
+PASS a different island starts at zero and returning to an earlier island restores its count
+PASS merged pool separates north and south instances with the same ID
+PASS new treasure search clears per-island returns without counting the current stay again
+PASS unknown ID is never counted or claimed to match the old island
+PASS late DR ID refresh must stabilize before counting the new arrival
+PASS ID changes inside one visit cannot fabricate a new physical entry
+PASS brief unavailable DR data does not create another visit when restored
+PASS per-island DR counters and finite retry allowance are displayed separately
+PASS new DR island IDs do not reset or expand the retry allowance
+PASS full Bocchi treasure completion and cleanup reset island and search counters
+PASS DR island data cannot authorize travel when Linker has no valid wait estimate
+PASS ID refresh during a live treasure never stops Bocchi or initiates reentry
+PASS dual search caches physical islands without conflating north and south
+PASS dual search absolute timestamps account for travel without moving the spawn
+PASS dual search selects latest accessible region evidence instead of an older better instance
+PASS dual search expired predictions are discarded without guessing another thirty minutes
+PASS dual search budgets are independent and reset after a complete search
+PASS dual search includes measured transfer and timer-settling time before choosing a return
+PASS dual search unknown latest identity invalidates comparison without erasing another region
+PASS dual search rejects zero identities and clock-regressed observations
+PASS dual mode uses the current island when started inside the opposite preferred region
+PASS dual mode preserves the numeric values of existing cycle settings
+PASS dual mode cannot start with assistant south-only routes
+PASS dual mode zero retries tries both regions and keeps the earlier current island running
+PASS dual mode north and south each receive exactly the configured retry count
+PASS worse comparison arrivals retry only the selected region with a finite extra budget
+PASS south return spends only extra attempts after both regular allowances are exhausted
+PASS same original ID, unknown ID, equal or earlier forecast keep the return
+PASS expired comparison data and short remaining waits do not trigger a retry
+PASS an improved extra arrival ends retries without switching back
+PASS a queued extra attempt respects treasure protection and a live pot cancels departure
+PASS zero extra retries keeps the current instance even on a worse return
+PASS dual mode does not return to an expired prediction
+PASS dual mode includes time needed to switch when the other predicted spawn is imminent
+PASS dual mode missing DR ID has bounded observation and never compares a guessed instance
+PASS dual mode missing Linker never travels based only on a DR ID
+PASS dual mode active native FATE cancels a queued island switch
+PASS dual mode new treasure combat casting navigation and external automation block a queued switch
+PASS dual mode first chest and all rerolls finish before either budget is reset or any region switch
+PASS dual mode full treasure completion resets both region retry budgets
+PASS dual mode manual finish request cancels a queued region switch after leaving
+PASS dual mode stop before exit emits no alternate entry
+PASS dual mode honors south as the initial preferred region outside the islands
+PASS dual mode short first wait does not visit the other region unnecessarily
+PASS dual mode real earlier spawn after a local retry accepts that region
+PASS dual mode equal absolute timers keep the current region despite elapsed travel time
+PASS dual mode actual pot on comparison return starts northern Bocchi battle directly
+PASS dual mode cancellation in village prevents a queued alternate entry
+PASS dual mode rejects fixed pot selection which conflicts with earliest refresh comparison
+PASS dual mode new manual run clears prior island records
+PASS existing dynamic settings default to Navex and vnavmesh remains selectable
+PASS Navex requests use ground mode and return zero on failed plans without taking ownership
+PASS Navex stop checks both the current plan and session and never replaces external movement
+PASS Navex delayed stop retries only while the same plan is still active
+PASS self treasure waits for Navex ground readiness without issuing vnavmesh moves
+PASS explicit vnavmesh choice routes the entire treasure through vnavmesh
+PASS Navex handles the last few metres to an actual coffer before interaction
+PASS whole-round timeout cancels Navex before reentry
+PASS self treasure point table contains all six independently verified groups
+PASS self treasure angle filtering handles all eight directions including north wrap
+PASS self treasure uses horizontal distance while arrival also checks height
+PASS self treasure XML distance bands tolerate boundaries without accepting unknown bands
+PASS self treasure subsequent hints intersect the remaining pool rather than expanding it
+PASS self treasure repeated identical hints preserve per-point attempts and exclusions
+PASS self treasure contradictory hints preserve the candidate pool for bounded recheck
+PASS self treasure supports southern and northern battle handoff without Bocchi farm logs
+PASS self treasure waits for the fresh Bocchi stop before any probe or search navigation
+PASS self treasure solves and confirms a first chest on both islands
+PASS self treasure uses frozen item origin even if the player moves before hint delivery
+PASS self treasure rejects stale run and stale probe hints and cannot open from unrelated replies
+PASS self treasure unknown distance stops safely rather than guessing a route
+PASS self treasure missing replies have a finite four-request limit
+PASS self treasure two contradictory fresh hints stop without rebuilding the pool
+PASS self treasure repeating one close hint never returns to 1 of 3 forever
+PASS self treasure failed navigation preserves candidates and offers manual recovery
+PASS self treasure moving nav without positional progress is also bounded
+PASS self treasure late combat blocks item use and preserves search
+PASS self treasure missing found object cannot count as opened or trigger exit
+PASS self treasure an unconfirmed closed chest cannot count as opened
+PASS self treasure object disappearance after interaction is not success evidence
+PASS self treasure a preopened object which was not interacted with is not this run's success
+PASS self treasure reveal interaction alone cannot count as an actual coffer
+PASS self treasure discovery allows approaching a nearby chest before interacting
+PASS self treasure player leaving the found origin never counts object disappearance
+PASS self treasure post-open brief status loss does not complete the round
+PASS self treasure native second chance holds completion while waiting for status transition
+PASS self treasure two successive rerolls use twenty points on both islands and finish only after last chest
+PASS self treasure manual exit request waits through active search opening and continuation
+PASS self treasure external Bocchi restart stops own navigation without continuing item use
+PASS self treasure stop cancels navigation and stale replies cannot resume
+PASS self treasure can be selected with dual-island mode without reverting to Bocchi search
+PASS self treasure Bocchi settings reject either independent chest executor while permitting battle
+PASS self treasure preserves old controller numeric settings
+PASS self treasure all four primary pot groups can be searched independently
+PASS self treasure request spacing respects the native item cooldown
+PASS self treasure discovered coffer expiry stops without acknowledging success
+PASS legacy route mode ignores new second-chance and expiry events
+PASS self treasure unexpected buff loss before any chest is not a completed round
+PASS self treasure pending manual exit does not bypass missing opening confirmation
+PASS self treasure a failed prior hint remains bound to its old probe generation
+PASS self treasure manual stop during a continuation cannot initiate exit or another probe
+PASS item dispatch reserves dynamic awaiting state before an immediate native found reply
+PASS item dispatch immediate actual hint wins over an inconsistent false dispatch result
+PASS item dispatch accepts the live northern southeast very-far hint and begins candidate navigation
+PASS item dispatch issued request waits for the reply instead of retrying at two seconds
+PASS item dispatch truly unavailable agent has finite retries and emits no native calls
+PASS item dispatch an unsent request does not consume the candidate point probe allowance
+PASS item dispatch synchronous direction replies cannot reset or bypass no-progress protection
+PASS item dispatch legacy route mode also reserves awaiting state before immediate replies
+PASS pot arrival waits for island readiness before dispatching any teleport request
+PASS pot entry target FATE disappearing before a request returns to timer evaluation
+PASS pot FATE disappearing after a dispatched teleport is recovered after the request grace window
+PASS pot cast or zoning cannot be interrupted by missing-event recovery
+PASS pot teleport retries are spaced and actual second arrival is accepted
+PASS three unconfirmed pot teleports record an error and reenter without stopping or counting a reward
+PASS a new treasure status blocks recovery exit for longer than the old timeout
+PASS recovery clears residual navigation and resumes after actual stop
+PASS recovery preserves navigation while treasure status is present
+PASS recovery waits for external automation and never cancels its navigation
+PASS transport failure recovers independently after ordinary retries are exhausted
+PASS dual recovery switches regions when the failed region allowance is exhausted
+PASS ordinary recovery quota remains finite while transport faults get a separate recovery
+PASS recovery stop and user exit request have distinct non-restarting outcomes
+PASS automatic recovery never hides a different-character safety failure
+PASS death camp confirmation excludes resurrection invitations and unrelated confirmations
+PASS death during own treasure search returns to camp and resumes the saved candidate pool
+PASS death during a continuation retains the twenty-point pool and already opened coffer count
+PASS death after discovering a chest returns to its known location rather than counting a reward
+PASS death with lost treasure status recovers by reentry without a fictitious completed pot
+PASS another player's early resurrection prevents sending a Return request to a living player
+PASS death return waits at bounded request intervals and stays active if no revival occurs
+PASS stopping during death recovery prevents any later return or automatic restart
+PASS revival at village reenters only after confirming alive and stable
+PASS accepted mount waits for actual mounted state before dynamic navigation
+PASS accepted mount without mounted state has bounded retries and falls back to walking
+PASS disabled mounting emits no mount requests while search remains functional
+PASS mount instant success also waits until the next actual game snapshot
+PASS local reward classifier accepts own system receipts but rejects chat and other players
+PASS event-object coffer with fresh own rewards and lost buff confirms opening without a Treasure flag
+PASS reward before any interaction does not confirm a chest
+PASS event reward with continuing treasure status requires coffer transition or second chance
+PASS expired reward evidence cannot turn a later disappearance into a completed coffer
+PASS stale reward from a prior run is rejected even after a valid current interaction
+PASS death confirmation matches the verified game Addon111 prompt and excludes homepoint changes
+PASS event reward emitted immediately during interaction is bound to the reserved target
+PASS multiple own reward receipts for one EventObj are counted as one opened coffer
+PASS queued reward preceding a repeated interaction is still correlated to the same coffer
+PASS recovery never sends duty exit while the island native load state remains unready
+PASS dead return no longer depends on absent or unrecognized AgentRevive states
+PASS a ready verified camp-return confirmation takes precedence over native agent state
+PASS dead return waits for the actual confirmation button without resending through that dialog
+PASS dead return never clicks a resurrection invitation or an unrelated confirmation
+PASS dead return primary character and transition conditions always override UI and agent values
+PASS dead return UI policy follows request then confirm then living without a second Return
+PASS manual resurrection after repeated unavailable return calls is recorded as observation with zero requests
+PASS issued return requests are tracked separately from actual resurrection
+PASS new manual run resets observed revivals and return invocation counters
+PASS late Linker data resumes initial long-wait assessment on either island
+PASS late short wait keeps island and preserves configured preposition time
+PASS late data after completed treasure resumes evaluation without another pot
+PASS late timer on a retry preserves the used allowance and absolute baseline
+PASS changing fingerprints can settle after the old sixty-second cutoff
+PASS expired and incomplete data can recover without manual restart
+PASS actual FATE takes priority after prolonged missing timers
+PASS late data cannot interrupt treasure casting combat navigation or external ownership
+PASS late data keeps independent south and north budgets in dual mode
+PASS missing timer notice is bounded and manual stop cancels late data handling
+PASS blocked valid treasure resumes after manual arrival without dropping candidates
+PASS unplanned island return recovers without counting a treasure round
+PASS village recovery protects remaining status and respects explicit exit
+PASS blocked treasure cannot execute requested island exit before status ends
+PASS alternate approach keeps original height and remains within probe tolerance
+PASS death return uses raw prompt when displayed node is empty
+PASS death return fallback never authorizes an unrelated raw prompt
+PASS blocked treasure automatically takes mesh waypoint and resumes probing
+PASS automatic recovery rejects distant and wrong-floor query results
+PASS blocked treasure cancels stale navigation before querying an automatic waypoint
+PASS missing recovery mesh backs off without losing treasure or leaving island
+PASS manual stop cancels automatic recovery attempts
+PASS 20261103 actual north start-point prompt is recognized with revive ownership
+PASS island start-point prompt requires a nonzero matching revive window ID
+PASS south start-point variant has the same guarded revival behavior
+PASS recognized start-point still waits while alive zoning casting or button disabled
+PASS owned but unrelated prompts do not trigger native return
+PASS empty display node falls back to actual owned start-point prompt
+PASS avoidance config defaults, scope and persistence
+PASS aggro uses foray levels and conservative sampled distances
+PASS aggro checks whole line and clips slopes to matching floor
+PASS south reroll never scans or uses guarded plans
+PASS danger on actual Navex bend rejects plan before execution
+PASS moving enemy stops current plan then executes a checked detour
+PASS blocked candidates wait then retry without blind Move.To or exclusion
+PASS foreign movement and replacement sessions are never stopped
+PASS cancel pending or executing plans on stop or treasure loss
+PASS missing path evidence cannot authorize direct movement
+PASS unsafe arrival does not dismount or probe
+PASS approach guarded coffer from a safe edge and verify actual interaction
+PASS guarded coffer never gets blind navigation while blocked
+PASS north reroll opt out still uses standard Navex
+PASS navex can finish a blocked-side detour using the opposite side
+PASS mounted north reroll keeps navigation during combat and retains bounded retries
+PASS mounted combat at a candidate moves on without using the treasure item
+PASS losing mount during combat stops owned treasure navigation
+PASS round timeout abandons treasure with buff and reenters without counting success
+PASS round timeout waits for combat casting and real navigation stop
+PASS reroll does not reset whole round timeout
+PASS zero round timeout keeps treasure protected and stop cancels abandonment
+PASS unplanned duty expiry waits for zero territory and village loading then reenters
+PASS separate transport recovery is cooled down and never protected by exhausted search quota
+PASS delegated Bocchi treasure obeys deadline and waits for its stop acknowledgement
+PASS dual island timeout switches region even with zero ordinary retry allowance
+PASS death during timeout abandonment resumes safe exit after revival
+PASS camp only accepts local north Return confirmation
+PASS north reroll solves original point via camp <782.8808, 60.390976, -611.7695> backup=False
+PASS north reroll solves original point via camp <782.8808, 60.390976, -611.7695> backup=True
+PASS north reroll solves original point via camp <925.6533, 70.21527, -906.2195> backup=False
+PASS north reroll solves original point via camp <925.6533, 70.21527, -906.2195> backup=True
+PASS north reroll solves original point via camp <909, 97.05797, -961.8> backup=False
+PASS north reroll solves original point via camp <909, 97.05797, -961.8> backup=True
+PASS north reroll solves original point via camp <-664.6724, 160, 932.4708> backup=False
+PASS north reroll solves original point via camp <-664.6724, 160, 932.4708> backup=True
+PASS north reroll solves original point via camp <-527, 160.1012, 834> backup=False
+PASS north reroll solves original point via camp <-527, 160.1012, 834> backup=True
+PASS north reroll solves original point via camp <-628.8144, 160, 812.0912> backup=False
+PASS north reroll solves original point via camp <-628.8144, 160, 812.0912> backup=True
+PASS north reroll solves original point via camp <-815.6496, 5.407212, -868.7636> backup=False
+PASS north reroll solves original point via camp <-815.6496, 5.407212, -868.7636> backup=True
+PASS north reroll solves original point via camp <671.2, 60.99496, -550.1> backup=False
+PASS north reroll solves original point via camp <671.2, 60.99496, -550.1> backup=True
+PASS north reroll solves original point via camp <701, 59.999992, -945> backup=False
+PASS north reroll solves original point via camp <701, 59.999992, -945> backup=True
+PASS north reroll solves original point via camp <-623, 160, 883> backup=False
+PASS north reroll solves original point via camp <-623, 160, 883> backup=True
+PASS north reroll solves original point via camp <-583.8305, 160, 838.1748> backup=False
+PASS north reroll solves original point via camp <-583.8305, 160, 838.1748> backup=True
+PASS north reroll solves original point via camp <-656.9, 23.036425, -799.3> backup=False
+PASS north reroll solves original point via camp <-656.9, 23.036425, -799.3> backup=True
+PASS north reroll solves original point via camp <-779.2819, 160.12, 689.3682> backup=False
+PASS north reroll solves original point via camp <-779.2819, 160.12, 689.3682> backup=True
+PASS north reroll solves original point via camp <-487.8, 48.000015, -953.2> backup=False
+PASS north reroll solves original point via camp <-487.8, 48.000015, -953.2> backup=True
+PASS north reroll solves original point via camp <-600, 32, -875> backup=False
+PASS north reroll solves original point via camp <-600, 32, -875> backup=True
+PASS north reroll solves original point via camp <-637.2283, 32, -950.4841> backup=False
+PASS north reroll solves original point via camp <-637.2283, 32, -950.4841> backup=True
+PASS north reroll solves original point via camp <-866, -41.01304, -775> backup=False
+PASS north reroll solves original point via camp <-866, -41.01304, -775> backup=True
+PASS north reroll solves original point via camp <626.3, 61.119125, -844.9> backup=False
+PASS north reroll solves original point via camp <626.3, 61.119125, -844.9> backup=True
+PASS north reroll solves original point via camp <943.4631, 70.21487, -879.5159> backup=False
+PASS north reroll solves original point via camp <943.4631, 70.21487, -879.5159> backup=True
+PASS north reroll solves original point via camp <-449.6, 45.6567, -967.0001> backup=False
+PASS north reroll solves original point via camp <-449.6, 45.6567, -967.0001> backup=True
+PASS camp failure falls back at actual position after two requests
+PASS crystal needs arrival and separates retries
+PASS reroll short approach keeps candidates on local contradiction
+PASS combat retreat preserves search and resumes
+PASS retreat cannot extend round budget
+PASS death during west approach keeps narrowed reroll after revival
+PASS ninja verifies hide and restores supplied job after coffer
+PASS unconfirmed hide falls back to avoidance
+PASS switching characters cannot trigger gear restore on another player
+PASS invalid ninja set rejected only for active north route
+PASS north defaults and custom settings survive JSON
+PASS west wind missed twice retries via a distinct step then probes the true position
+PASS unknown camp direction never discards the original point set
+PASS ninja manual stop restores gear when idle
+PASS ninja timer expiry restores before safe exit
+PASS ninja lost hide rechecks before next move
+PASS ninja restores after leaving danger
+PASS ninja auto capture requires matching original job
+PASS manual gear selection is not overwritten during reroll
+PASS local clock persists just one period, scoped by zone and instance
+PASS same island after re-entry still evaluates native start when Linker zeros both timers
+PASS crowd filters unrelated scopes, non-pot rows and conflicting observations
+PASS crowd supplies countdown but cannot start battle without native FATE
+PASS no confirmed DR identity means no remote countdown
+PASS old settings enable south relocation and backup without changing round time
+PASS south second chance via cave resolves <-676.4631, 5, -769.7955>
+PASS south second chance via cave resolves <-823.9183, 140.00032, 677.6934>
+PASS south second chance via cave resolves <-886.4718, 107, 712.4964>
+PASS south second chance via cave resolves <-625.7809, 171, 810.8691>
+PASS south second chance via cave resolves <-813.9943, 5, -663.3634>
+PASS south second chance via cave resolves <-842.8967, 75.76903, -125.0559>
+PASS south second chance via cave resolves <-680.0345, 201, 739.9117>
+PASS south second chance via cave resolves <-793.0552, 5, -777.3126>
+PASS south second chance via cave resolves <-708.6777, 171, 669.5714>
+PASS south second chance via cave resolves <-718.0424, 5, -633.8791>
+PASS south second chance via cave resolves <-868.8489, 67.5054, -59.44909>
+PASS south second chance via cave resolves <-803.5182, 3, -602.7497>
+PASS south second chance via cave resolves <-732.2048, 139, 828.8491>
+PASS south second chance via cave resolves <-659.1158, 12.198493, -508.7968>
+PASS south second chance via cave resolves <-785.997, 162.39513, 790.5948>
+PASS south second chance via cave resolves <-840.8771, 107.26465, -250.273>
+PASS south second chance via cave resolves <-708.687, 141.16982, -139.3283>
+PASS south second chance via cave resolves <-796.66, 114.15647, -228.9318>
+PASS south second chance via cave resolves <-776.6315, 5, -486.978>
+PASS south second chance via cave resolves <-758.8058, 127.66496, -183.164>
+PASS south cave missing landing probes actual camp after bounded requests
+PASS backup after incomplete Navex path South reroll=False
+PASS backup after incomplete Navex path South reroll=True
+PASS backup after incomplete Navex path North reroll=False
+PASS backup after incomplete Navex path North reroll=True
+PASS stuck active plan released before ground backup
+PASS backup task cancellation cannot launch stale movement
+PASS backup rejects wrong endpoint, retains treasure
+PASS north reroll backup does not bypass danger zones
+PASS crowd reflective adapter verifies active module, snapshot and island identity
+PASS backup movement stops on lost treasure status
+PASS unstable crowd row cannot cause an early trip
+PASS backup on approach to actual treasure object
+PASS south relocation retains whole round limit through second chance
+PASS south failed regional transfer keeps filtered candidates without restart
+PASS two south continuations use fresh origins and no stale object
+PASS pending backup checks renewed enemy positions before moving
+PASS backup handles Navex partial
+PASS backup handles Navex not ready
+PASS backup handles Navex planning exception
+PASS south region arrival never uses the stale probe during combat or loss of status
+PASS local native observation wins over disagreeing remote record
+PASS entry normal arrival and zoning delay require continuous loaded stability
+PASS brief 1346 entry bounce-back to 1278 triggers DR-safe recovery and succeeds on retry
+PASS village coordinate anomaly ignores brief zoning flicker and recovers sustained north-camp mismatch via Lifestream
+PASS coordinate recovery backs off with clear reason when Lifestream is unavailable or landing remains anomalous
+PASS DrEntryLog parses exact 13:31 DR timeout line and ignores pre-arm history
+PASS repeated entry timeouts extend backoff past batch limit without permanently faulting
+PASS receiving treasure status during entry recovery pauses recovery without clearing or entering
+PASS external navigation takeover during entry recovery is never stopped
+PASS entry recovery strictly respects user stop, logout, character switch, and does not widen unrelated faults
+PASS north first chest uses avoidance and combat escape without reroll camp, wind, or 20-point pool
+PASS AggroZone.EscapeBlocker allows exiting chasing mob curve while blocking deeper entry, re-entry, and other mobs
+PASS north reroll escape tracks movement progress and rotates to alternate direction instead of repeating blocked route
+PASS vnavmesh backup enforces identical danger checks on north first chest, reroll, and combat escape
+PASS combined north avoidance, escape, dual-nav, death/revive never reset whole-round 600s timeout
+PASS EscapeBlocker rejects direct center-crossing segment and multi-step cumulative inward creep while preserving curved exits and height
+PASS Navex unready or projection failure falls back to vnavmesh ground projection and safe backup escape
+PASS backup projection or pathfind failure never moves to unverified coordinates and backup danger check blocks other mobs
+PASS both navigators unavailable during escape preserves candidates, backs off, respects round timeout, external nav, and stop
+PASS DR task Busy past 35s and 100s still blocks parallel retry until confirmed Idle
+PASS DR Unknown or throwing state never treats 35s as idle, waits conservative 90s without abort log, and recovers cleanly
+PASS DrEntryLog ignores unrelated DR modules, wrong-island aborts, and prior-request aborts
+PASS DrTaskReader distinguishes Busy, Idle, null TaskHelper (Unknown), and disabled/disposed module
+PASS DR waiting period respects treasure status, external navigation takeover, and user Stop
+PASS north travel returns from former FATE/coffer before using camp crystal 2072
+PASS north travel returns from former FATE/coffer before using camp crystal 2073
+PASS north camp travel skips return when already in camp and skips crystal when already at destination
+PASS north camp travel confirms only its own accepted return window
+PASS accepted north return without actual landing has bounded retries then recovers
+PASS north crystal fallback DR commands are only dispatched from camp
+PASS north crystal accepted but no arrival retries three times and recovers
+PASS north travel pauses on treasure status and never starts return during combat
+PASS north travel releases its approach if FATE disappears without treasure
+PASS north camp travel preserves external navigation and respects user stop
+PASS north camp approach requires actual proximity rather than navigation dispatch
+PASS currency defaults remain disabled and legacy migration keeps existing run options
+PASS currency profiles keep four wallets and separate north south shops
+PASS currency planner needs enabled wallet threshold item and loaded inventory
+PASS currency queue honors priority and shares wallet budget including reserve
+PASS currency target owned mode respects multi-item exchange without overshoot
+PASS currency planner reserves shared bag capacity across currencies and duplicate goods
+PASS currency partial stacks permit buying with no empty slots but HQ uses separate capacity
+PASS currency unique items are limited to one across qualities and queued shops
+PASS currency receipt requires both coin decrease and reward increase
+PASS currency equipped or armoury unique items are not bought again across qualities
+PASS currency equipment deposited in armoury can verify receipt without inventing bag capacity
+PASS currency malformed goods and missing wallet balances never become orders
+PASS currency purchase returns to south camp, settles, opens shop and verifies receipt
+PASS currency purchase uses north wallet and preserves north camp arrival checks
+PASS currency at camp skips return and approach is based on actual position
+PASS currency buy respects actual FATE and treasure priority before opening shop
+PASS currency predicted imminent Linker FATE prevents starting shopping
+PASS currency in-flight transaction settles once then yields to new FATE
+PASS currency purchase ambiguous receipt does not repeat submission or claim success
+PASS currency unavailable shop fails with cooldown and keeps main loop alive
+PASS currency foreign dialog and host exception abort purchase without stopping loop
+PASS currency stop closes only owned shop and prevents additional callbacks
+PASS currency requested exit waits for owned shop cleanup before leaving
+PASS currency death closes shop and leaves existing automatic revive in control
+PASS currency external navigation and combat automation are not stopped as owned tasks
+PASS currency unexpected exit clears native session before automatic return recovery
+PASS currency large batch is split into bounded trades and verified individually
+PASS native filtered list identifies actual item despite visible-row count mismatch
+PASS native reordered runtime index is independent of original sheet row
+PASS native HQ matching does not conflate NQ merchandise
+PASS native duplicate runtime items require reliable row mapping
+PASS native unique visible item from a sheet with alternate prices needs target row
+PASS native same item is routed by the four wallet-specific event IDs
+PASS native multiple-reward count is retained and not blocked by generic IPC limits
+PASS native item-identification failure still owns and closes its shop
+PASS native close captures event window even with unavailable AgentShop
+PASS native event-open timeout with no window still completes own event
+PASS native Start exception retains cleanup ownership until verified clear
+PASS native quantity and purchase confirmation are sent only once per transaction
+PASS native mismatching selected index or prompt never receives confirmation
+PASS native visible but unready quantity and confirmation windows are awaited
+PASS native unverified or failed submission is never repeated
+PASS native verified receipt permits next batch but unverified receipt does not
+PASS native changed catalog blocks purchasing even when item ID matches
+PASS native external shop event receiver or window is never closed as owned
+PASS native character or area change never sends old end-event into new context
+PASS native zoning suspends closes until actual loaded context is known
+PASS native cleanup never treats fixed delay or close dispatch as actual completion
+PASS native cleanup read exception does not discard ownership
+PASS native death or treasure preemption cancels shopping without buying again
+PASS native stale transaction dialog prevents next submit until settled
+PASS native Begin refuses existing UI without claiming or closing it
+PASS currency engine waits for verified shop closure before resuming FATE work
+PASS currency window lease does not confuse replaced window or changed character
+PASS native screenshot confirmation without item name in PromptText matches via separate item box
+PASS native confirmation visible with unready or loading nodes waits then confirms once
+PASS native confirmation node-not-ready timeout retains ownership and closes cleanly without confirming
+PASS native confirmation rejects mismatched item, quantity, currency, or cost and cleans up owned shop
+PASS native multi-trade and CollectibleTypedAtkValues confirmation verifies total cost and receive count
+PASS native unstackable single item without quantity badge verifies via unit cost
+PASS native unrelated YesNo dialog is classified as foreign and never confirmed or closed
+PASS native distinguishes normal transaction phases from real external takeover branches
+PASS native user stop while awaiting confirmation never confirms and closes owned dialog
+PASS native unverified confirmation ownership during close stays protected without touching dialog
+PASS currency engine stop during confirmation wait never confirms and incomplete cleanup blocks new buy or teleport
+PASS native empty prompt with loaded item and quantity waits with ownership then confirms once
+PASS native persistent empty prompt times out finitely and closes owned confirmation cleanly
+PASS native user stop during empty prompt wait never confirms even after prompt arrives
+PASS native inline item name rejects longer prefix variants and multi-item prompt clauses
+PASS native inline item name with legal quotes newlines and quantity suffix still matches
+PASS native conflicting item candidates in ItemTexts are rejected with owned cleanup
+PASS native ordinary UI labels in ItemTexts do not trigger false item conflict
+PASS native structured item ID vs name conflict rejects and untyped AtkStrings alone cannot approve
+PASS native crescent confirmation does not distinguish HQ and NQ markers
+PASS currency completed purchase clears stale cleanup-wait status after actual closure
+PASS currency failure, partial success, and FATE preemption report accurate post-cleanup status
+PASS native closing window address change after EventComplete observes release without failing or closing new address
+PASS native persistent interaction after closing window address change retains cleanup barrier
+PASS native real external takeover during active purchase or closing with different ID/event/receiver/dialog stays protected
+PASS native user stop during closing window address change never submits or confirms again
+PASS native closing window address change does not reset close attempts or duplicate EventComplete
+558 checks passed, 0 failed.
+Tests Run ExitCode: 0

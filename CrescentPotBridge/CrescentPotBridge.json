@@ -1,0 +1,13 @@
+{
+  "Author": "Gaozi",
+  "Name": "新月岛罐子助手",
+  "InternalName": "CrescentPotBridge",
+  "AssemblyVersion": "1.0.0.0",
+  "DalamudApiLevel": 15,
+  "ApplicableVersion": "any",
+  "Punchline": "同岛实测缓存、Bocchi众包参考与Linker计时，自主寻宝可选Navex或vnavmesh",
+  "Description": "新月岛魔法罐助手。支持四种岛内钱币监控与空闲自动兑换，北岛赶路先亚返回营地主水晶。支持固定岛循环和南北岛轮换，按副本区域和DR副本ID记录重进次数，结合本地实测、Bocchi众包与Eureka Linker计时与往返耗时选择岛屿。可设置等待阈值、普通重试次数、比较返回后额外重试次数和寻宝时限。Bocchi负责战斗，支持助手自主寻宝或Bocchi寻宝。自主寻宝支持南岛续罐回营定位、Navex 受阻时改用 vnavmesh。北岛续罐可回营分区、经风脉上层寻宝、自动脱战和选用忍者隐遁。/potbridge打开。",
+  "Tags": ["Occult Crescent", "Eureka Linker", "魔法罐"],
+  "LoadRequiredState": 0,
+  "CanUnloadAsync": false
+}
