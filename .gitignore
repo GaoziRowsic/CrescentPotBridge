@@ -1,0 +1,17 @@
+# .NET build products and local IDE state
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+
+# Local logs, private configuration and machine-specific state
+*.log
+log-snapshots/
+dotnet-home/
+.nupkg/
+.env
+.env.*
+*.local.json
