@@ -3895,6 +3895,52 @@ Test("currency large batch is split into bounded trades and verified individuall
     Check(r.Host.Bag.Balance(g.Wallet)==8780 && r.Host.Bag.Owned(g)==220,"wrong total trade units");
 });
 NativeCurrencyRegression.Run(Test,Check,()=>Shopping());
+Test("DR module check lists required modules by cycle mode and entry stage", () =>
+{
+    var fixedEntry = DrModuleCheck.RequiredModules(new(), true);
+    Check(fixedEntry.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand", "FieldEntryCommand", "AutoCommenceDuty"]), "fixed entry modules mismatch");
+    var fixedHandoff = DrModuleCheck.RequiredModules(new(), false);
+    Check(fixedHandoff.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand"]), "fixed handoff modules mismatch");
+    var dualEntry = DrModuleCheck.RequiredModules(Dual(), true);
+    Check(dualEntry.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand", "FieldEntryCommand", "AutoCommenceDuty", "AutoDisplayZoneServerID"]), "dual entry modules mismatch");
+    var dualHandoff = DrModuleCheck.RequiredModules(Dual(), false);
+    Check(dualHandoff.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand", "AutoDisplayZoneServerID"]), "dual handoff modules mismatch");
+});
+Test("DR module probe distinguishes true, false, null, and IPC exception without throwing", () =>
+{
+    var enabled = DrModuleCheck.Probe("OccultCrescentHelper", _ => true);
+    Check(enabled.State == DrModuleState.Enabled && !enabled.IsWarning, "true should be Enabled");
+    var disabled = DrModuleCheck.Probe("OccultCrescentHelper", _ => false);
+    Check(disabled.State == DrModuleState.Disabled && disabled.IsWarning && disabled.ShortLabel.Contains("false"), "false should be Disabled warning");
+    var missing = DrModuleCheck.Probe("OccultCrescentHelper", _ => null);
+    Check(missing.State == DrModuleState.Missing && missing.IsWarning && missing.ShortLabel.Contains("null"), "null should be Missing warning");
+    var errored = DrModuleCheck.Probe("OccultCrescentHelper", _ => throw new InvalidOperationException("ipc offline"));
+    Check(errored.State == DrModuleState.Error && errored.IsWarning && errored.Detail.Contains("InvalidOperationException"), "exception should be Error warning");
+});
+Test("DR module warning formatter returns empty when all enabled and lists all non-enabled modules", () =>
+{
+    var allOk = DrModuleCheck.ProbeAll(Dual(), true, _ => true);
+    Check(DrModuleCheck.FormatWarnings(allOk) == "", "enabled modules should not warn");
+    var mixed = DrModuleCheck.ProbeAll(Dual(), true, m => m switch
+    {
+        "OccultCrescentHelper" => null,
+        "AutoDisplayZoneServerID" => false,
+        "FieldEntryCommand" => throw new TimeoutException("busy"),
+        _ => true
+    });
+    var warning = DrModuleCheck.FormatWarnings(mixed);
+    Check(warning.Contains("已放行") && warning.Contains("OccultCrescentHelper=未查到(null") &&
+          warning.Contains("AutoDisplayZoneServerID=未开启(false)") && warning.Contains("FieldEntryCommand=查询异常(TimeoutException"),
+        "warning text missing expected module diagnostics: " + warning);
+});
+Test("DR command-to-module diagnostic mapping identifies ptp, leaveduty, and pdrfe", () =>
+{
+    Check(DrModuleCheck.ModuleForCommand("/pdr ptp 古树湿原") == "OccultCrescentHelper", "ptp mapping wrong");
+    Check(DrModuleCheck.ModuleForCommand("/pdr leaveduty") == "LeaveDutyCommand", "leaveduty mapping wrong");
+    Check(DrModuleCheck.ModuleForCommand("/pdrfe ocn") == "FieldEntryCommand", "pdrfe mapping wrong");
+    Check(DrModuleCheck.ModuleForCommand("/vnav moveto 1 2 3") == null, "unrelated command should map null");
+    Check(DrModuleCheck.BaseCommand("/pdr ptp 古树湿原") == "/pdr" && DrModuleCheck.BaseCommand("/pdrfe ocn") == "/pdrfe", "base command parse wrong");
+});
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
 

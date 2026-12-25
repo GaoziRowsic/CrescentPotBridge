@@ -118,7 +118,7 @@ public sealed partial class Plugin
         }
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.0###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.1###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             return;
@@ -221,7 +221,7 @@ public sealed partial class Plugin
         ImGui.PopStyleVar();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("切换为精简悬浮窗（不中断当前挂机）");
 
-        ImGui.TextColored(ColTextMuted, "v1.0.0.0 · API 15");
+        ImGui.TextColored(ColTextMuted, "v1.0.0.1 · API 15");
         ImGui.Spacing();
 
         // Sidebar Live Status Badge
@@ -1136,7 +1136,7 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Border, engine.Active ? stBorder : ColBorder);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
 
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.0###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.1###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -1164,7 +1164,7 @@ public sealed partial class Plugin
             }
             else
             {
-                ImGui.TextColored(ColTextMuted, "v1.0.0.0");
+                ImGui.TextColored(ColTextMuted, "v1.0.0.1");
             }
 
             ImGui.SameLine(14f + width - 44f);

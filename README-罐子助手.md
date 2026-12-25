@@ -1,4 +1,17 @@
-# 新月岛罐子助手 v1.0.0.0（首个公开发布版）
+# 新月岛罐子助手 v1.0.0.1（公开发布版）
+
+- **作者**：`Gaozi`
+- **内部名称**：`CrescentPotBridge`（兼容旧版配置）
+- **运行环境**：.NET 10（`net10.0-windows`）· Windows `x64` · Dalamud API `15`
+- **本版更新**：对 DR 模块的 `DailyRoutines.IsModuleEnabled` 状态检查改为“记录具体返回值（`false` / `null` / 异常）并放行启动”，同时保留核心命令、vnavmesh、Navex 与 Bocchi 防冲突拦截；运行期若 `/pdr ptp`、`/pdr leaveduty`、`/pdrfe` 等命令派发失败，在日志中明确记录命令注册状态与对应 DR 模块查询结果。完整保留 `v1.0.0.0` 的全部功能、UI、自动购买与全部 160 个宝箱点位。详见同目录 [RELEASE-NOTES-v1.0.0.1.md](RELEASE-NOTES-v1.0.0.1.md)。
+
+### 安装与核对
+
+通过第三方插件库更新，或将 `v1.0.0.1` 正式包解压到独立目录，确保 `CrescentPotBridge.dll`、`CrescentPotBridge.json`、`OmenTools.dll`、`GuerrillaNtp.dll`、许可文件及 `images\icon.png` 完整在同一目录下；加载后核对作者为 `Gaozi`、版本为 `1.0.0.1`（输入 `/potbridge` 打开主窗口）。本次 Release 构建与 562 项全量离线测试日志见同目录 `validation.txt`。
+
+---
+
+# 新月岛罐子助手 v1.0.0.0（历史说明）
 
 - **作者**：`Gaozi`
 - **内部名称**：`CrescentPotBridge`（兼容旧版配置）

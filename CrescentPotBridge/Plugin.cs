@@ -98,7 +98,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.0已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.1已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -297,16 +297,9 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             }
             _ = NavigationReady(Navigator.Vnavmesh);
             _ = NavigationBusy;
-            var modules = new List<string> { "OccultCrescentHelper", "LeaveDutyCommand" };
-            if (entry) { modules.Add("FieldEntryCommand"); modules.Add("AutoCommenceDuty"); }
-            foreach (var module in modules)
-                if (!Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(module).GetValueOrDefault())
-                { error = "请在DR开启模块：" + module; return false; }
             if (!CheckBocchiConfig(options.Controller, options.EntryIsland, out error)) return false;
             if (options.AfterPot == CompletionAction.SingleWorldDualIsland)
             {
-                if (!Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc("AutoDisplayZoneServerID").GetValueOrDefault())
-                { error = "南北岛轮换请在DR开启“自动显示特殊场景探索副本 ID”，用于记录和核对两岛计时。"; return false; }
                 if (!CheckBocchiConfig(options.Controller, EntryIsland.North, out error) ||
                     !CheckBocchiConfig(options.Controller, EntryIsland.South, out error)) return false;
             }
@@ -318,8 +311,14 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             }
         }
         catch (Exception ex) { error = "插件接口检查失败：" + ex.Message; return false; }
+        var drChecks = DrModuleCheck.ProbeAll(options, entry,
+            m => Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(m));
+        var drWarning = DrModuleCheck.FormatWarnings(drChecks);
+        if (drWarning.Length > 0)
+            WriteLog("DEPS", $"前置检查(entry={entry}, dual={options.AfterPot == CompletionAction.SingleWorldDualIsland})：{drWarning}");
         var navigation = options.Controller == TreasureController.Dynamic ? $"自主寻宝使用 {options.TreasureNavigation}。" : "";
-        error = islandName + "前置检查通过。vnavmesh 前往罐子任务，实际FATE出现后交接Bocchi。" + navigation;
+        error = islandName + "前置检查通过。vnavmesh 前往罐子任务，实际FATE出现后交接Bocchi。" + navigation +
+                (drWarning.Length > 0 ? " 提示：" + drWarning : "");
         return true;
     }
     private JsonDocument ReadBocchiConfig()
@@ -540,21 +539,33 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         if (Objects.LocalPlayer is {IsCasting:true,CastActionId:5}) GameMain.ExecuteCommand(105,0,0,0,0);
         WriteLog("TRAVEL","取消本助手启动的旅行任务，不追加进岛请求。");
     }
+    private static DrModuleObservation ProbeDrModule(string module) =>
+        DrModuleCheck.Probe(module, m => Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(m));
+
     public bool SendCommand(string command)
     {
         try
         {
             if (command == "/bocchiillegal off") { bocchiFarmLog.Disarm(); Volatile.Write(ref bocchiStopRequested,Now); }
             var dispatched = Commands.ProcessCommand(command);
-            if (dispatched && command.StartsWith("/pdrfe ", StringComparison.Ordinal))
+            if (!dispatched)
+            {
+                var baseCmd = DrModuleCheck.BaseCommand(command);
+                var registered = baseCmd.Length > 0 && Commands.Commands.ContainsKey(baseCmd);
+                var drModule = DrModuleCheck.ModuleForCommand(command);
+                var drDetail = drModule != null ? $"；DR模块查询：{ProbeDrModule(drModule).ShortLabel}" : "";
+                WriteLog("COMMAND", $"{command}; dispatched=False；命令{baseCmd}已注册={registered}{drDetail}（命令未执行）");
+                return false;
+            }
+            if (command.StartsWith("/pdrfe ", StringComparison.Ordinal))
             {
                 drEntryAborted = false; drEntryDetail = ""; nextDrLogRead = 0; drLogTask = null;
                 var targetZone = command.Contains("ocn", StringComparison.OrdinalIgnoreCase)
                     ? AutomationEngine.NorthIsland : AutomationEngine.Island;
                 drEntryLog.Arm(DateTimeOffset.UtcNow, targetZone);
             }
-            WriteLog("COMMAND", command + "; dispatched=" + dispatched + "（派发不代表完成）");
-            return dispatched;
+            WriteLog("COMMAND", command + "; dispatched=True（派发不代表完成）");
+            return true;
         }
         catch (Exception ex) { WriteLog("ERROR", command + ": " + ex); return false; }
     }

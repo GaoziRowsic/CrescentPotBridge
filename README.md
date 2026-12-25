@@ -1,6 +1,6 @@
 # 新月岛罐子助手 · CrescentPotBridge
 
-作者 **Gaozi** · v1.0.0.0 · 国服 Dalamud API 15
+作者 **Gaozi** · v1.0.0.1 · 国服 Dalamud API 15
 
 自动参与新月岛魔法罐 FATE、寻找首箱及续罐，支持固定岛循环、南北岛轮换、计时预测、自动复活和岛内钱币兑换。
 
@@ -33,8 +33,8 @@ https://raw.githubusercontent.com/GaoziRowsic/DalamudPlugins/main/plugins.json
 如 Dalamud 程序集目录与默认位置不同，使用 `-DalamudLibPath` 指定。构建脚本会编译插件及测试项目并执行离线检查。GPL 发布目录在相同业务源码上补齐了许可文件复制规则，另行验证 Release 构建成功、558 项检查通过。若 SDK 缺少 .NET 10 引用包，先使用已安装的 SDK 或准备相应 NuGet 缓存。第三方工具库采用 `CrescentPotBridge/Lib/` 中固定版本的程序集，其对应源码见 [third-party-source](third-party-source/README.md)。Dalamud 及客户端程序集由本机插件环境提供。
 
 - [完整使用与历史变更说明](README-罐子助手.md)
-- [v1.0.0.0 发布说明](RELEASE-NOTES-v1.0.0.0.md)
-- [v1.0.0.0 离线验证记录](validation-1.0.0.0.txt)（558 项通过）
+- [v1.0.0.1 发布说明](RELEASE-NOTES-v1.0.0.1.md)
+- [v1.0.0.1 离线验证记录](validation-1.0.0.1.txt)（558 项通过）
 
 ## License
 

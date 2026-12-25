@@ -11,5 +11,3 @@ OccultChests.PotNorthPosition、PotSouthPosition、RerollPosition。
 采用元数据及静态初始化指令只读提取，没有执行外部插件代码。
 本文件仅说明数据来源，不表示原项目认可、维护或保证本助手。
 候选位置不等于本轮隐藏宝箱的直接位置，需结合游戏提示与实际导航判断。
-
-上游项目的 MIT 许可证及版权声明见 [EurekaLinker.LICENSE](EurekaLinker.LICENSE)。

@@ -2,7 +2,7 @@
   "Author": "Gaozi",
   "Name": "新月岛罐子助手",
   "InternalName": "CrescentPotBridge",
-  "AssemblyVersion": "1.0.0.0",
+  "AssemblyVersion": "1.0.0.1",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "Punchline": "同岛实测缓存、Bocchi众包参考与Linker计时，自主寻宝可选Navex或vnavmesh",
