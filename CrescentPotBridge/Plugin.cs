@@ -63,6 +63,10 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     private double nextLinkerRead, nextTick, nextHeartbeat;
     private bool visible = true, disposed;
     private string dependencies = "启动时检查DR、Bocchi、战斗插件及所选导航。";
+    private bool dependenciesHasWarning;
+    private string lastDepsWarningKey = "";
+    private double lastDepsWarningAt = double.NegativeInfinity;
+    private bool logDepsForce;
     private FieldMarker[]? oldMarkers, ownMarkers;
     private bool logFailureReported;
     private double bocchiStopRequested = double.PositiveInfinity, bocchiStopConfirmed = double.NegativeInfinity;
@@ -98,7 +102,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.1已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.2已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -214,8 +218,12 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
                     case "stop": drEntryLog.Disarm(); drEntryAborted = false; drEntryDetail = ""; engine.Stop(now); hints.Clear(); break;
                     case "exit": engine.RequestExit(); break;
                     case "status": Notify($"{AutomationEngine.Label(engine.State)}：{engine.Detail}"); break;
-                    case "check": dependenciesOk = CheckDependencies(config.Options(), true,
-                        !AutomationEngine.IsIsland(Client.TerritoryType) && Client.TerritoryType != AutomationEngine.Village, out dependencies); break;
+                    case "check":
+                        logDepsForce = true;
+                        try { dependenciesOk = CheckDependencies(config.Options(), true,
+                            !AutomationEngine.IsIsland(Client.TerritoryType) && Client.TerritoryType != AutomationEngine.Village, out dependencies); }
+                        finally { logDepsForce = false; }
+                        break;
                     case "bocchi": SendCommand("/bocchicfg"); break;
                     case "linker": SendCommand("/el"); break;
                     case "save": Pi.SavePluginConfig(config); break;
@@ -311,11 +319,20 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             }
         }
         catch (Exception ex) { error = "插件接口检查失败：" + ex.Message; return false; }
-        var drChecks = DrModuleCheck.ProbeAll(options, entry,
-            m => Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(m));
+        var drChecks = DrModuleCheck.ProbeAll(options, entry, QueryDrModule);
         var drWarning = DrModuleCheck.FormatWarnings(drChecks);
-        if (drWarning.Length > 0)
-            WriteLog("DEPS", $"前置检查(entry={entry}, dual={options.AfterPot == CompletionAction.SingleWorldDualIsland})：{drWarning}");
+        dependenciesHasWarning = drWarning.Length > 0;
+        if (drWarning.Length > 0 && (logDepsForce || drWarning != lastDepsWarningKey || Now - lastDepsWarningAt >= 60))
+        {
+            lastDepsWarningKey = drWarning;
+            lastDepsWarningAt = Now;
+            WriteLog("DEPS", $"前置检查(entry={entry}, dual={options.AfterPot == CompletionAction.SingleWorldDualIsland})：{drWarning} | 详情={DrModuleCheck.FormatSummary(drChecks)}");
+        }
+        else if (drWarning.Length == 0 && logDepsForce)
+        {
+            lastDepsWarningKey = "";
+            WriteLog("DEPS", $"前置检查(entry={entry}, dual={options.AfterPot == CompletionAction.SingleWorldDualIsland})：DR模块全部已确认开启 | 详情={DrModuleCheck.FormatSummary(drChecks)}");
+        }
         var navigation = options.Controller == TreasureController.Dynamic ? $"自主寻宝使用 {options.TreasureNavigation}。" : "";
         error = islandName + "前置检查通过。vnavmesh 前往罐子任务，实际FATE出现后交接Bocchi。" + navigation +
                 (drWarning.Length > 0 ? " 提示：" + drWarning : "");
@@ -539,8 +556,11 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         if (Objects.LocalPlayer is {IsCasting:true,CastActionId:5}) GameMain.ExecuteCommand(105,0,0,0,0);
         WriteLog("TRAVEL","取消本助手启动的旅行任务，不追加进岛请求。");
     }
+    private static bool? QueryDrModule(string key) =>
+        Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(key);
+
     private static DrModuleObservation ProbeDrModule(string module) =>
-        DrModuleCheck.Probe(module, m => Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(m));
+        DrModuleCheck.Probe(module, QueryDrModule);
 
     public bool SendCommand(string command)
     {
@@ -553,7 +573,12 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
                 var baseCmd = DrModuleCheck.BaseCommand(command);
                 var registered = baseCmd.Length > 0 && Commands.Commands.ContainsKey(baseCmd);
                 var drModule = DrModuleCheck.ModuleForCommand(command);
-                var drDetail = drModule != null ? $"；DR模块查询：{ProbeDrModule(drModule).ShortLabel}" : "";
+                var drDetail = "";
+                if (drModule != null)
+                {
+                    var obs = ProbeDrModule(drModule);
+                    drDetail = $"；DR模块查询：{obs.ShortLabel}；原因={obs.Detail}";
+                }
                 WriteLog("COMMAND", $"{command}; dispatched=False；命令{baseCmd}已注册={registered}{drDetail}（命令未执行）");
                 return false;
             }
@@ -685,11 +710,13 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     {
         bool Nearby(IGameObject o) => o.IsValid() && Vector2.Distance(new(o.Position.X,o.Position.Z),new(origin.X,origin.Z))<=12 && Math.Abs(o.Position.Y-origin.Y)<=6;
         var preferred=preferredId==0 ? null : Objects.FirstOrDefault(o=>o!=null && o.GameObjectId==preferredId && Nearby(o));
+        if(preferredId!=0 && HasPotLootEvidence(preferredId))
+            return new(preferredId,preferred?.Position ?? origin,true,true,false);
         var freshCoffer=Objects.Where(o=>o!=null && Nearby(o) && o.ObjectKind==ObjectKind.Treasure && !IsOpened(o))
             .OrderBy(o=>Vector3.DistanceSquared(o.Position,origin)).FirstOrDefault();
         var target=(preferred?.ObjectKind==ObjectKind.Treasure ? preferred : freshCoffer ?? preferred) ?? Objects.Where(o=>o!=null && Nearby(o) && (IsPotReveal(o) || o.ObjectKind==ObjectKind.Treasure) && !IsOpened(o))
             .OrderBy(o=>o.ObjectKind==ObjectKind.Treasure ? 0 : 1).ThenBy(o=>Vector3.DistanceSquared(o.Position,origin)).FirstOrDefault();
-        if(target==null)return preferredId!=0 && HasPotLootEvidence(preferredId) ? new(preferredId,origin,true,true,false) : null;
+        if(target==null)return null;
         return new(target.GameObjectId,target.Position,target.ObjectKind==ObjectKind.Treasure || IsPotReveal(target),ConfirmedCofferOpened(target),target.IsTargetable);
     }
     private static unsafe bool HasPotLootEvidence(ulong id)

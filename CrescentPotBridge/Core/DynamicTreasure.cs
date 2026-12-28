@@ -19,10 +19,64 @@ public sealed partial class AutomationEngine
     private bool dynamicContinuation, dynamicSecondChance;
     private double dynamicInteractionAt=-100, dynamicFirstInteractionAt=-100, dynamicRewardAt=-100;
     private ulong dynamicRewardObject;
+    private ulong confirmedOpeningObject;
+    private long confirmedOpeningRun;
+    private ulong dynamicInteractedObject;
+    private ulong dynamicSecondChanceObject;
+    private bool dynamicHadBuffBeforeInteraction;
+    private bool dynamicBuffLostAfterInteraction;
     private readonly HashSet<ulong> dynamicOpenedObjects = [];
     public string TreasureDetail { get; private set; } = "尚未开始助手自主寻宝。";
     public int CandidateCount => dynamicSearch?.Count ?? 0;
     public int CandidateExclusions => dynamicSearch?.ExcludedCount ?? 0;
+
+    private void ClearConfirmedOpening()
+    {
+        confirmedOpeningObject = 0;
+        confirmedOpeningRun = 0;
+    }
+
+    private void ClearOpeningInteractionEvidence()
+    {
+        dynamicInteractedObject = 0;
+        dynamicSecondChanceObject = 0;
+        dynamicHadBuffBeforeInteraction = false;
+        dynamicBuffLostAfterInteraction = false;
+    }
+
+    private bool BuffLostSinceInteraction()
+    {
+        if (dynamicInteractedObject == 0 || dynamicInteractedObject != treasureId || !dynamicHadBuffBeforeInteraction)
+            return false;
+        if (!game.HasTreasureStatus)
+            dynamicBuffLostAfterInteraction = true;
+        return dynamicBuffLostAfterInteraction;
+    }
+
+    private bool HasConfirmedOpening() =>
+        confirmedOpeningObject != 0 && confirmedOpeningObject == treasureId &&
+        confirmedOpeningRun == RunId && actualCoffer && !dynamicOpenedObjects.Contains(confirmedOpeningObject);
+
+    private bool HasOpeningInteraction =>
+        treasureId != 0 && dynamicInteractedObject == treasureId && actualCoffer;
+
+    private bool IsInteractedCofferOpen(PotTreasureObject? obj) =>
+        HasOpeningInteraction && obj is {ActualCoffer:true, Opened:true} && obj.Id == treasureId;
+
+    private bool HasCorroboratedOpeningReward(double now) =>
+        HasOpeningInteraction && dynamicRewardObject == treasureId && now - dynamicRewardAt <= 15 &&
+        (BuffLostSinceInteraction() || dynamicSecondChanceObject == treasureId);
+
+    // Distinct from the 15s fresh-receipt verification window: once a valid reward AND a real
+    // state transition are observed for the active North Reroll chest, latch the confirmation
+    // so long combat (>15s) or object unloading during escape cannot lose it.
+    private void TryLatchOpeningConfirmation(double now)
+    {
+        if (!NorthRun || confirmedOpeningObject != 0) return;
+        if (!HasCorroboratedOpeningReward(now)) return;
+        confirmedOpeningObject = treasureId;
+        confirmedOpeningRun = RunId;
+    }
 
     private void BeginDynamicSearch(double now,bool continuation)
     {
@@ -30,7 +84,7 @@ public sealed partial class AutomationEngine
         navigator=options.TreasureNavigation;
         blockedApproaches.Clear();recoveryAttempt=0;recoveryMoving=false;
         dynamicSearch = new(); dynamicSearch.Start(TargetIsland,continuation ? PotSide.Reroll : Side);
-        if(!continuation) { dynamicOpenedObjects.Clear();dynamicLastUse=-100;dynamicSecondChance=false; }
+        if(!continuation) { dynamicOpenedObjects.Clear();dynamicLastUse=-100;dynamicSecondChance=false;ClearConfirmedOpening();ClearOpeningInteractionEvidence(); }
         dynamicContinuation=continuation;reroll=continuation;treasureNoBuffAt=-1;
         dynamicStageAt=now;dynamicOwnershipAt=now;
         dynamicNavAttempts=carrotAttempts=0;dynamicProbeOrigin=game.Position;
@@ -125,9 +179,11 @@ public sealed partial class AutomationEngine
         if(!Active || run!=RunId || game.Territory!=TargetIsland || game.Zoning || observedAt<stateAt-.01 || now-observedAt>8)return;
         if(hint.Kind==HintKind.Reward)
         {
-            if(State==Phase.Opening && treasureId!=0 && actualCoffer && observedAt>=dynamicFirstInteractionAt && observedAt-dynamicInteractionAt<=12)
+            var acceptState = State==Phase.Opening || NorthRun && State==Phase.Moving && afterMovement==Phase.Opening;
+            if(acceptState && HasOpeningInteraction && observedAt>=dynamicFirstInteractionAt && observedAt-dynamicInteractionAt<=12)
             {
                 dynamicRewardAt=observedAt;dynamicRewardObject=treasureId;
+                TryLatchOpeningConfirmation(now);
                 host.Notify("已收到本次宝箱交互后的本人奖励，继续核对宝箱及财宝状态。");
             }
             return;
@@ -141,7 +197,13 @@ public sealed partial class AutomationEngine
         if(hint.Kind==HintKind.SecondChance)
         {
             if((State is Phase.Opening or Phase.AfterOpening) || dynamicContinuation && (State is Phase.Probe or Phase.AwaitingHint))
-            { dynamicSecondChance=true;host.Notify("收到本轮第二次机会事件，续罐搜索将使用当前副本的20个续罐点。"); }
+            {
+                dynamicSecondChance=true;
+                if(State==Phase.Opening && HasOpeningInteraction && observedAt>=dynamicFirstInteractionAt)
+                    dynamicSecondChanceObject=treasureId;
+                TryLatchOpeningConfirmation(now);
+                host.Notify("收到本轮第二次机会事件，续罐搜索将使用当前副本的20个续罐点。");
+            }
             return;
         }
         if(State!=Phase.AwaitingHint || probe!=ProbeId || observedAt<probeAt || dynamicSearch==null)return;
@@ -323,31 +385,58 @@ public sealed partial class AutomationEngine
         TreasureDetail=$"自动恢复接近第{attempt+1}次：中转点{point}，候选仍保留{dynamicSearch.Count}个；实际到位后重新接近宝箱。";
         host.Notify(TreasureDetail);
     }
+    private void CompleteDynamicOpening(double now,bool rewardConfirmed)
+    {
+        StopOwnNavigation();
+        if(treasureId!=0)dynamicOpenedObjects.Add(treasureId);
+        ClearConfirmedOpening();
+        ClearOpeningInteractionEvidence();
+        dynamicRewardObject=0;dynamicRewardAt=-100;
+        CoffersOpened++;openedThisRound++;
+        dynamicContinuation=true;treasureNoBuffAt=-1;nextAction=now+3;
+        openingDangerRetreatRequested=openingRetreating=false;
+        Change(Phase.AfterOpening,now,rewardConfirmed ? "已确认本次罐子宝箱交互后的本人奖励及状态变化，等待是否续罐。" : "已确认交互过的实际宝箱处于已开启状态，等待是否出现续罐。");
+    }
     private void TickDynamicOpening(double now)
     {
         if(!DynamicReady(now,false) || now<nextAction)return;
+        TryLatchOpeningConfirmation(now);
+        if(HasConfirmedOpening())
+        {
+            CompleteDynamicOpening(now,rewardConfirmed:true);
+            return;
+        }
         if(Vector3.Distance(game.Position,openingOrigin)>14)
         { Fault(now,"角色离开发现宝箱的位置，已停止，未把对象消失当成开箱。");return; }
         var obj=host.ReadPotTreasure(openingOrigin,treasureId);
         if(obj!=null && dynamicOpenedObjects.Contains(obj.Id))obj=null;
-        var rewardConfirmed=dynamicRewardObject!=0 && dynamicRewardObject==treasureId && actualCoffer && now-dynamicRewardAt<=15 &&
-            (obj==null || !obj.Targetable || !game.HasTreasureStatus || dynamicSecondChance);
-        if(obj is {ActualCoffer:true,Opened:true} && obj.Id==treasureId && actualCoffer || rewardConfirmed)
+        var rewardConfirmed=HasCorroboratedOpeningReward(now);
+        if(IsInteractedCofferOpen(obj) || rewardConfirmed)
         {
-            StopOwnNavigation();dynamicOpenedObjects.Add(treasureId);CoffersOpened++;openedThisRound++;
-            dynamicContinuation=true;treasureNoBuffAt=-1;nextAction=now+3;
-            Change(Phase.AfterOpening,now,rewardConfirmed ? "已确认本次罐子宝箱交互后的本人奖励及状态变化，等待是否续罐。" : "已确认交互过的实际宝箱处于已开启状态，等待是否出现续罐。");return;
+            CompleteDynamicOpening(now,rewardConfirmed);
+            return;
         }
         if(PlannedTreasure && (obj==null || obj.Opened))ResetSafeRoute();
-        if(obj is {Opened:true})
-        { treasureId=0;nextAction=now+1;return; }
-        if(obj==null) { nextAction=now+1;return; }
+        // A lookup can miss the original target or return a neighboring opened chest.
+        // Keep the original interaction so a later read can still verify it.
+        if(obj==null || obj.Opened) { nextAction=now+1;return; }
         if(Vector3.Distance(obj.Position,game.Position)>3 || Avoiding && !ClearAt(game.Position,now))
         {
             if(PlannedTreasure)
             {
                 if(!GuardedMove(now,obj.Position,true))
-                {ResetSafeRoute();planAt=now+options.DangerWaitSeconds;}
+                {
+                    ResetSafeRoute();
+                    if(NorthRun && Avoiding && N.Escape && !ClearAt(game.Position,now))
+                    {
+                        openingDangerRetreatRequested=true;
+                        planAt=now+Math.Max(3.0,Math.Min(options.DangerWaitSeconds,6.0));
+                    }
+                    else
+                    {
+                        planAt=now+options.DangerWaitSeconds;
+                    }
+                }
                 return;
             }
             if(!host.NavigationBusy && now>=movementRetryAt && host.NavigationReady(navigator))
@@ -365,10 +454,35 @@ public sealed partial class AutomationEngine
         if(openAttempts>=30){Fault(now,"宝箱交互30次仍未确认开启，已停止并留岛。");return;}
         var previousId=treasureId;var previousCoffer=actualCoffer;
         var previousInteraction=dynamicInteractionAt;var previousFirst=dynamicFirstInteractionAt;
+        var previousInteractedObject=dynamicInteractedObject;
+        var previousSecondChanceObject=dynamicSecondChanceObject;
+        var previousHadBuff=dynamicHadBuffBeforeInteraction;
+        var previousBuffLost=dynamicBuffLostAfterInteraction;
         treasureId=obj.Id;actualCoffer=obj.ActualCoffer;dynamicInteractionAt=now;
         if(previousId!=obj.Id || dynamicFirstInteractionAt<0)dynamicFirstInteractionAt=now;
+        // Record the pre-interaction buff baseline only on the first valid interaction with this chest;
+        // repeated interactions must never overwrite an earlier valid baseline or latched loss.
+        if(dynamicInteractedObject!=obj.Id)
+        {
+            dynamicInteractedObject=obj.Id;
+            dynamicSecondChanceObject=0;
+            dynamicHadBuffBeforeInteraction=game.HasTreasureStatus;
+            dynamicBuffLostAfterInteraction=false;
+        }
         if(!host.InteractPotTreasure(obj.Id))
-        {treasureId=previousId;actualCoffer=previousCoffer;dynamicInteractionAt=previousInteraction;dynamicFirstInteractionAt=previousFirst;}
+        {
+            treasureId=previousId;actualCoffer=previousCoffer;
+            dynamicInteractionAt=previousInteraction;dynamicFirstInteractionAt=previousFirst;
+            dynamicInteractedObject=previousInteractedObject;
+            dynamicSecondChanceObject=previousSecondChanceObject;
+            dynamicHadBuffBeforeInteraction=previousHadBuff;
+            dynamicBuffLostAfterInteraction=previousBuffLost;
+        }
+        else if(previousInteractedObject!=obj.Id)
+        {
+            dynamicRewardObject=0;
+            dynamicRewardAt=-100;
+        }
         openAttempts++;nextAction=now+2;
     }
     private void TickDynamicAfterOpening(double now)

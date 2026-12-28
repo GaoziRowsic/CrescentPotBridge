@@ -80,6 +80,8 @@ public sealed partial class AutomationEngine
             return;
         }
         StopOwnNavigation();CancelOwnedTravel();StopBattle();RunId++;ProbeId++;RecoveryCount++;
+        ClearConfirmedOpening();
+        ClearOpeningInteractionEvidence();
         recoveryMoving=false;
         residualNavigationStopAt=now;
         recoveryReason=reason;RecoveryDetail=$"已记录问题：{reason}；没有寻宝状态，等待空闲后恢复，插件保持运行。";
@@ -111,6 +113,14 @@ public sealed partial class AutomationEngine
         {
             if(exitRequested){Cleanup();Change(Phase.Completed,now,"按请求结束恢复并留在幻境村。");return;}
             adaptiveEvaluation=true;islandVisits.Leave();Change(Phase.ReentryDelay,now,"已在幻境村，继续恢复进岛。");return;
+        }
+        if(switchedToNinjaByAssistant && restoreSet!=0 && gearRestoreDegraded && !gearExitUsedThisSwap &&
+            game.Territory==TargetIsland && !game.HasTreasureStatus)
+        {
+            gearExitUsedThisSwap=true;
+            adaptiveExit=recoveringExit=true;nextAction=now+4;
+            Change(Phase.PreparingExit,now,"职业套装持续无法恢复，执行一次独立故障退岛并返回幻境村尝试恢复；不消耗普通找岛重试额度。");
+            return;
         }
         if(forcedVisitRecovery && ReentriesAttempted>=options.ReentryRetries)
         {
@@ -184,6 +194,17 @@ public sealed partial class AutomationEngine
     private void BeginReviving(double now)
     {
         escaping=false;hidden=false;breadcrumbs.Clear();scanAt=0;
+        escapeGoal=null;failedEscapeGoals.Clear();escapeDangerRejects=escapeBatchFailures=0;
+        openingDangerRetreatRequested=false;
+        clearSince=-1;hideAttempts=0;readyRetries=0;
+        ClearConfirmedOpening();
+        ClearOpeningInteractionEvidence();
+        // Preserve switchedToNinjaByAssistant / restoreSet / restoreJob / original* across death,
+        // and reset timer & retry budget so death/revive time never consumes gear-restore retries.
+        restoreSince=gearRestoreWaitSince=-1;gearRestoreFastAttempts=0;jobNext=0;gearStableSince=obsStableSince=manualSwitchSince=-1;
+        obsJob=obsSet=obsSetJob=0;
+        gearInvalidTargetLogged=gearBackoffNotified=gearRestoreDegraded=false;
+        postReviveGearWait=switchedToNinjaByAssistant && restoreSet!=0;
         phaseBeforeDeath=State;deathAt=now;reviveNextAttempt=now+5;currentDeathRequests=0;
         StopOwnNavigation();StopBattle();RunId++;ProbeId++;
         RecoveryDetail="角色死亡，已停止本助手导航和战斗；等待返回营地，复活前不退岛。";

@@ -15,12 +15,14 @@ public interface INorthActions
     bool Jumping { get; }
     bool NorthReady { get; }
     bool SouthReady { get; }
+    bool CanSwapGear => NorthReady;
     bool RequestCamp();
     bool ConfirmCamp();
     JobState ReadJob();
     int GearJob(int number);
     bool Wear(int number);
     bool UseHide();
+    void LogGear(string detail) { }
 }
 
 public static class NorthRoute

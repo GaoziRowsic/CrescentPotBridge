@@ -4,5 +4,5 @@
     <Compile Include="../CrescentPotBridge/Core/*.cs" Link="Core/%(Filename)%(Extension)" />
     <Compile Include="../CrescentPotBridge/Configuration.cs" Link="Configuration.cs" />
     <EmbeddedResource Include="../CrescentPotBridge/Data/routes.json" LogicalName="CrescentPotBridge.Data.routes.json" /><EmbeddedResource Include="../CrescentPotBridge/Data/pot-points.json" LogicalName="CrescentPotBridge.Data.pot-points.json" />
-  <EmbeddedResource Include="Fixtures/death-return-20261103.json" LogicalName="death-return-20261103.json" /></ItemGroup>
+  <EmbeddedResource Include="Fixtures/death-return-prompt.json" LogicalName="death-return-prompt.json" /></ItemGroup>
 </Project>

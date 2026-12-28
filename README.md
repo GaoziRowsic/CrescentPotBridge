@@ -1,6 +1,6 @@
 # 新月岛罐子助手 · CrescentPotBridge
 
-作者 **Gaozi** · v1.0.0.1 · 国服 Dalamud API 15
+作者 **Gaozi** · v1.0.0.2 · 国服 Dalamud API 15
 
 自动参与新月岛魔法罐 FATE、寻找首箱及续罐，支持固定岛循环、南北岛轮换、计时预测、自动复活和岛内钱币兑换。
 
@@ -12,11 +12,11 @@
 https://raw.githubusercontent.com/GaoziRowsic/DalamudPlugins/main/plugins.json
 ```
 
-然后使用 `/xlplugins` 搜索「新月岛罐子助手」并安装，输入 `/potbridge` 打开界面。正式发布包见 [DalamudPlugins Releases](https://github.com/GaoziRowsic/DalamudPlugins/releases)。
+然后使用 `/xlplugins` 搜索「新月岛罐子助手」并安装，输入 `/potbridge` 打开界面。正式发布包见 [DalamudPlugins Releases](https://github.com/GaoziRowsic/DalamudPlugins/releases)（对应源码标签 `v1.0.0.2`）。
 
 ## 前置插件
 
-- Daily Routines、Bocchi、vnavmesh：必须启用。DR 需要新月岛助手、退出副本指令、快捷特殊场景探索进入指令、自动任务出发确认。南北岛轮换还需要自动显示特殊场景探索副本 ID。
+- Daily Routines、Bocchi、vnavmesh：必须启用。DR 需要新月岛助手（`m_2776b38a`）、退出副本指令（`m_9847479d`）、快捷特殊场景探索进入指令（`m_23f455a4`）、自动任务出发确认（`m_6f178894`）；南北岛轮换还需要自动显示特殊场景探索副本 ID（`m_b63e4d8c`）。v1.0.0.2 优先查询新唯一标识符并兼容旧内部名称。
 - Lifestream：副本外启动涉及主城及幻境村传送时需要。
 - Eureka Linker：补充刷新计时。Navex：选择自主寻宝 Navex 导航时需要。
 - BMR：默认战斗联动；其他职业循环插件按自己的战斗配置使用。
@@ -30,11 +30,11 @@ https://raw.githubusercontent.com/GaoziRowsic/DalamudPlugins/main/plugins.json
 ./build.ps1 -Restore
 ```
 
-如 Dalamud 程序集目录与默认位置不同，使用 `-DalamudLibPath` 指定。构建脚本会编译插件及测试项目并执行离线检查。GPL 发布目录在相同业务源码上补齐了许可文件复制规则，另行验证 Release 构建成功、558 项检查通过。若 SDK 缺少 .NET 10 引用包，先使用已安装的 SDK 或准备相应 NuGet 缓存。第三方工具库采用 `CrescentPotBridge/Lib/` 中固定版本的程序集，其对应源码见 [third-party-source](third-party-source/README.md)。Dalamud 及客户端程序集由本机插件环境提供。
+如 Dalamud 程序集目录与默认位置不同，使用 `-DalamudLibPath` 指定。构建脚本会编译插件及测试项目并执行离线检查（v1.0.0.2 共 611 项通过、0 项失败）。第三方工具库采用 `CrescentPotBridge/Lib/` 中固定版本的程序集，其对应源码见 [third-party-source](third-party-source/README.md)。Dalamud 及客户端程序集由本机插件环境提供。
 
 - [完整使用与历史变更说明](README-罐子助手.md)
-- [v1.0.0.1 发布说明](RELEASE-NOTES-v1.0.0.1.md)
-- [v1.0.0.1 离线验证记录](validation-1.0.0.1.txt)（558 项通过）
+- [v1.0.0.2 发布说明](RELEASE-NOTES-v1.0.0.2.md)
+- [v1.0.0.2 离线验证记录](validation-1.0.0.2.txt)（611 项通过）
 
 ## License
 

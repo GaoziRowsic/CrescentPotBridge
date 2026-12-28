@@ -20,6 +20,8 @@ public sealed partial class Plugin
     }
     public bool SouthReady => Client.TerritoryType==AutomationEngine.Island && FreeForAction();
     public bool NorthReady => Client.TerritoryType==AutomationEngine.NorthIsland && FreeForAction();
+    public bool CanSwapGear => FreeForAction();
+    public void LogGear(string detail) => WriteLog("GEAR", detail);
     private unsafe bool NorthAction(ActionType type,uint id)
     {
         if(!(NorthReady || (type==ActionType.GeneralAction && id==8 && SouthReady)) || Conditions[ConditionFlag.Mounted] ||
