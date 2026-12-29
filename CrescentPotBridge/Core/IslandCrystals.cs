@@ -16,6 +16,99 @@ public sealed record IslandCrystal(
     Vector3 LandingPosition,
     bool IsCamp = false);
 
+public static class CrystalProximity
+{
+    // Strictly separate discovering a loaded crystal object from allowing interaction.
+    public const float DiscoveryRadius = 12f;
+    public const float BaseInteractRadius = 3.0f;
+    public const float MaxInteractHeight = 3.0f;
+    public const float PrimaryApproachStandoff = 2.0f;
+    public const float CloserApproachStandoff = 1.5f;
+    public const float MinSurfaceClearance = 0.6f;
+
+    public static float AllowedInteractDistance(float hitboxRadius)
+    {
+        var h = float.IsFinite(hitboxRadius) && hitboxRadius > 0f ? hitboxRadius : 0f;
+        return h > 1.0f ? MathF.Min(h + 1.5f, 3.5f) : BaseInteractRadius;
+    }
+
+    public static float EffectiveApproachStandoff(float requestedStandoff, float hitboxRadius)
+    {
+        var h = float.IsFinite(hitboxRadius) && hitboxRadius > 0f ? hitboxRadius : 0f;
+        var minClear = h + MinSurfaceClearance;
+        var maxSafe = MathF.Max(minClear, AllowedInteractDistance(h) - 0.35f);
+        return Math.Clamp(MathF.Max(requestedStandoff, minClear), minClear, maxSafe);
+    }
+
+    public static bool CanInteract(
+        Vector3 playerPos,
+        Vector3 crystalPos,
+        float hitboxRadius,
+        out float dist3D,
+        out float dist2D,
+        out float heightDiff,
+        out float allowed)
+    {
+        allowed = AllowedInteractDistance(hitboxRadius);
+        if (!Routes.Finite(playerPos) || !Routes.Finite(crystalPos))
+        {
+            dist3D = dist2D = heightDiff = float.PositiveInfinity;
+            return false;
+        }
+        dist3D = Vector3.Distance(playerPos, crystalPos);
+        dist2D = Vector2.Distance(new(playerPos.X, playerPos.Z), new(crystalPos.X, crystalPos.Z));
+        heightDiff = MathF.Abs(playerPos.Y - crystalPos.Y);
+        return dist3D <= allowed && heightDiff <= MaxInteractHeight;
+    }
+
+    public static bool CanMaintainMenu(Vector3 playerPos, Vector3 crystalPos, float hitboxRadius)
+    {
+        if (!Routes.Finite(playerPos) || !Routes.Finite(crystalPos)) return false;
+        var allowed = AllowedInteractDistance(hitboxRadius) + 0.6f;
+        var dist3D = Vector3.Distance(playerPos, crystalPos);
+        var heightDiff = MathF.Abs(playerPos.Y - crystalPos.Y);
+        return dist3D <= allowed && heightDiff <= MaxInteractHeight + 0.5f;
+    }
+}
+
+public readonly record struct CrystalProbe(
+    bool Found,
+    bool CanInteract,
+    uint SourceId,
+    uint BaseId,
+    ulong ObjectId,
+    Vector3 ObjectPosition,
+    Vector3 ReferencePosition,
+    float HitboxRadius,
+    float Distance3D,
+    float Distance2D,
+    float HeightDiff,
+    float AllowedDistance,
+    string Detail = "")
+{
+    public static readonly CrystalProbe Missing = new(
+        false, false, 0, 0, 0, Vector3.Zero, Vector3.Zero, 0f,
+        float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity,
+        CrystalProximity.BaseInteractRadius, "附近未加载本岛可交互魔路水晶");
+
+    public static CrystalProbe FromLiveObject(
+        uint territory,
+        Vector3 playerPos,
+        uint sourceId,
+        uint baseId,
+        ulong objectId,
+        Vector3 objPos,
+        float hitboxRadius)
+    {
+        var refPos = IslandCrystals.ReferencePosition(territory, sourceId, objPos);
+        var can = CrystalProximity.CanInteract(playerPos, objPos, hitboxRadius, out var d3, out var d2, out var dy, out var allowed);
+        var detail = can
+            ? $"d3={d3:F2}m<=允许{allowed:F2}m, d2={d2:F2}m, dY={dy:F2}m"
+            : $"超出交互距离 d3={d3:F2}m>允许{allowed:F2}m 或高差={dy:F2}m>{CrystalProximity.MaxInteractHeight:F2}m (d2={d2:F2}m)";
+        return new(true, can, sourceId, baseId, objectId, objPos, refPos, hitboxRadius, d3, d2, dy, allowed, detail);
+    }
+}
+
 public static class IslandCrystals
 {
     public static readonly IslandCrystal SouthCamp = new(
@@ -90,15 +183,26 @@ public static class IslandCrystals
     public static uint SourceId(uint territory, uint objectId) =>
         All.FirstOrDefault(c => c.Territory == territory && c.ObjectId == objectId)?.AetheryteId ?? 0;
 
-    public static IslandCrystal? FindNearbyInteractable(uint territory, Vector3 pos, float radius = 4.5f, float height = 4f)
+    public static Vector3 ReferencePosition(uint territory, uint aetheryteId, Vector3 fallback) =>
+        All.FirstOrDefault(c => c.Territory == territory && c.AetheryteId == aetheryteId)?.CrystalPosition ?? fallback;
+
+    public static IslandCrystal? FindById(uint territory, uint aetheryteId) =>
+        All.FirstOrDefault(c => c.Territory == territory && c.AetheryteId == aetheryteId);
+
+    public static IslandCrystal? FindNearbyInteractable(
+        uint territory,
+        Vector3 pos,
+        float radius = CrystalProximity.BaseInteractRadius,
+        float height = CrystalProximity.MaxInteractHeight)
     {
         IslandCrystal? best = null;
         var bestDistSq = float.PositiveInfinity;
         foreach (var c in All)
         {
             if (c.Territory != territory) continue;
-            if (!NorthRoute.At(pos, c.CrystalPosition, radius, height)) continue;
-            var d = Vector2.DistanceSquared(new(pos.X, pos.Z), new(c.CrystalPosition.X, c.CrystalPosition.Z));
+            var dist3D = Vector3.Distance(pos, c.CrystalPosition);
+            if (dist3D > radius || MathF.Abs(pos.Y - c.CrystalPosition.Y) > height) continue;
+            var d = Vector3.DistanceSquared(pos, c.CrystalPosition);
             if (d < bestDistSq)
             {
                 bestDistSq = d;
@@ -108,13 +212,45 @@ public static class IslandCrystals
         return best;
     }
 
-    public static Vector3 ApproachPoint(Vector3 playerPos, IslandCrystal crystal, float standoff = 3.4f)
+    public static Vector3 ApproachPoint(
+        Vector3 playerPos,
+        Vector3 crystalPos,
+        float standoff = CrystalProximity.PrimaryApproachStandoff,
+        float hitboxRadius = 0f,
+        int angleAttempt = 0)
     {
-        var outward = playerPos - crystal.CrystalPosition;
+        var effectiveStandoff = CrystalProximity.EffectiveApproachStandoff(standoff, hitboxRadius);
+        var outward = playerPos - crystalPos;
         outward.Y = 0;
-        var dir = outward.LengthSquared() > 1 ? Vector3.Normalize(outward) : Vector3.UnitX;
-        return crystal.CrystalPosition + dir * standoff;
+        var baseDir = outward.LengthSquared() > 0.01f ? Vector3.Normalize(outward) : Vector3.UnitX;
+        var angleDeg = (angleAttempt % 5) switch
+        {
+            1 => 45f,
+            2 => -45f,
+            3 => 90f,
+            4 => -90f,
+            _ => 0f
+        };
+        Vector3 dir;
+        if (angleDeg == 0f)
+        {
+            dir = baseDir;
+        }
+        else
+        {
+            var rad = angleDeg * MathF.PI / 180f;
+            var cos = MathF.Cos(rad);
+            var sin = MathF.Sin(rad);
+            dir = new(baseDir.X * cos - baseDir.Z * sin, 0f, baseDir.X * sin + baseDir.Z * cos);
+        }
+        var targetY = MathF.Abs(playerPos.Y - crystalPos.Y) <= CrystalProximity.MaxInteractHeight
+            ? playerPos.Y
+            : crystalPos.Y;
+        return new(crystalPos.X + dir.X * effectiveStandoff, targetY, crystalPos.Z + dir.Z * effectiveStandoff);
     }
+
+    public static Vector3 ApproachPoint(Vector3 playerPos, IslandCrystal crystal, float standoff = CrystalProximity.PrimaryApproachStandoff) =>
+        ApproachPoint(playerPos, crystal.CrystalPosition, standoff, 0f, 0);
 
     public static bool AtLanding(Vector3 pos, IslandCrystal target, float radius = 35f, float height = 16f) =>
         (MathF.Abs(pos.Y - target.LandingPosition.Y) <= height && Vector2.Distance(new(pos.X, pos.Z), new(target.LandingPosition.X, target.LandingPosition.Z)) <= radius) ||

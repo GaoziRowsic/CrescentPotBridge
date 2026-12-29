@@ -51,7 +51,9 @@ public sealed partial class AutomationEngine
     private NorthLeg leg;
     private Direction? sector;
     private Vector3 intermediate;
-    private int legRequests, refinements, badCampHints, windTries;
+    private int legRequests, refinements, badCampHints, windTries, northCrystalReapproaches;
+    private uint northLastHandledCrystalSeq;
+    private bool northNeedReapproach, northReapproachWalkIssued;
     private double legStart, northAction, nextCampRequest, promptUntil, landedSince;
     private readonly List<Vector3> breadcrumbs=[];
     private readonly List<Vector3> localProbes=[];
@@ -66,6 +68,8 @@ public sealed partial class AutomationEngine
     private void SetLeg(NorthLeg step,double now,string note)
     {
         StopOwnNavigation();ResetMountWait();leg=step;legStart=now;legRequests=0;
+        northCrystalReapproaches=0;northNeedReapproach=northReapproachWalkIssued=false;
+        northLastHandledCrystalSeq=host.ReadIslandCrystalState().Sequence;
         landedSince=-1;northAction=planAt=now;promptUntil=0;
         TreasureDetail=note;Change(Phase.SearchingCandidates,now,note);
     }
@@ -149,16 +153,59 @@ public sealed partial class AutomationEngine
                     NorthProbe(now,$"水晶传送未实际抵达或等待旅行空闲超时（{DescribeTravelState(travel)}），停止重复传送，保留该分区等待空闲后从实际位置探测"+(diag.Length>0?"（"+diag+"）":"")+"。");return;
                 }
                 if(!IslandCrystals.InCampArea(NorthIsland,p,55,12) || !travel.IsIdle)return;
-                if(!host.NearIslandCrystal(NorthIsland,p))
+                var northCrystalState=host.ReadIslandCrystalState();
+                if(northCrystalState.Active)return;
+                if(legRequests>0 && northCrystalState.Sequence!=0 && northCrystalState.Sequence!=northLastHandledCrystalSeq)
                 {
-                    var approach=IslandCrystals.ApproachPoint(p,IslandCrystals.NorthCamp,3.4f);
-                    if(legRequests==0 && !GuardedMove(now,approach,precise:true))
-                    {ResetSafeRoute();northAction=now+3;}
+                    northLastHandledCrystalSeq=northCrystalState.Sequence;
+                    if(northCrystalState.LastFailure==CrystalFailureKind.DestinationBlocked)
+                    {
+                        ClearIslandCrystalWait($"北岛续罐目标水晶{crystalName}不可用");
+                        NorthProbe(now,$"目标水晶{crystalName}不可用（{northCrystalState.Detail}），保留该分区从实际位置探测。");
+                        return;
+                    }
+                    if(!northCrystalState.Submitted &&
+                       northCrystalState.LastFailure is CrystalFailureKind.TooFar or CrystalFailureKind.MenuTimeout &&
+                       legRequests<2 && northCrystalReapproaches<2)
+                    {
+                        northCrystalReapproaches++;
+                        northNeedReapproach=true;
+                        northReapproachWalkIssued=false;
+                        northAction=now+0.5;
+                        host.Notify($"北岛续罐第{legRequests}次交互未打开有效菜单（{northCrystalState.LastFailure}），重新靠近（补近{northCrystalReapproaches}/2）。");
+                    }
+                }
+                var northProbe=host.ProbeIslandCrystal(NorthIsland,p);
+                if(northNeedReapproach && northReapproachWalkIssued && !host.NavigationBusy && northProbe.CanInteract)
+                    northNeedReapproach=false;
+                if(!northProbe.CanInteract || northNeedReapproach)
+                {
+                    var approach=ComputeCrystalApproachTarget(p,IslandCrystals.NorthCamp,northProbe,northCrystalReapproaches);
+                    if((legRequests==0 || northNeedReapproach))
+                    {
+                        northReapproachWalkIssued=true;
+                        if(!GuardedMove(now,approach,precise:true))
+                        {ResetSafeRoute();northAction=now+3;}
+                    }
                     return;
                 }
-                StopOwnNavigation();
+                if(ownsNavigation && host.NavigationBusy)
+                {
+                    host.Notify($"北岛续罐已进入魔路允许交互距离，停止本助手导航（{FormatCrystalProbeLog(northProbe,IslandCrystals.NorthCamp)}）。");
+                    StopOwnNavigation();
+                }
+                if(host.NavigationBusy)return;
+                var verifiedNorthProbe=host.ProbeIslandCrystal(NorthIsland,p);
+                if(!verifiedNorthProbe.CanInteract)
+                {
+                    northNeedReapproach=true;
+                    northReapproachWalkIssued=false;
+                    northAction=now+0.5;
+                    return;
+                }
+                if(northCrystalState.Submitted)return;
                 if(game.Mounted){host.Dismount();northAction=now+2;return;}
-                if(legRequests>=2 || legRequests>0 && now-legStart<16 || host.NavigationBusy || !host.NorthReady)return;
+                if(legRequests>=2 || legRequests>0 && now-legStart<16 || !host.NorthReady)return;
                 var sent=DispatchCrystal(crystalName);
                 northAction=now+1;legRequests++;
                 host.Notify($"北岛续罐传送至{crystalName}，请求{legRequests}/2，派发={sent}，等待实际抵达。");

@@ -141,6 +141,8 @@ public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurc
     bool BattleStopConfirmed { get; }
     LinkerSnapshot ReadLinker();
     CrowdSample ReadCrowd(IslandIdentity island,long unix)=>CrowdSample.Missing;
+    CrystalProbe ProbeIslandCrystal(uint territory, Vector3 position) => CrystalProbe.Missing;
+    CrystalAttemptState ReadIslandCrystalState() => new(false, false, CrystalFailureKind.None, ReadIslandCrystalDiagnostic());
     bool NearIslandCrystal(uint territory, Vector3 position);
     bool TryIslandCrystal(uint aetheryteId, out string diagnostic);
     void CancelIslandCrystal(string reason);

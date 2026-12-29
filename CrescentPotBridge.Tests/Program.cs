@@ -145,7 +145,8 @@ Test("actual fate overrides a wrong predicted side", () =>
 });
 Test("stopped nav without actual arrival retries then faults", () =>
 {
-    var rig = new Rig(); rig.Host.AutoArrive=false; rig.Start(); rig.Until(Phase.Moving);
+    var rig = new Rig(); rig.Start(); rig.Until(Phase.WaitingFate);
+    rig.Host.Moves.Clear(); rig.Host.AutoArrive=false; rig.Until(Phase.Moving);
     rig.Until(Phase.Faulted);
     Check(rig.Host.Moves.Count == 3,"movement retries unbounded or missing");
     Check(rig.Host.ItemUses == 0,"used item before arrival");
@@ -928,7 +929,8 @@ Rig ApproachingPot(EntryIsland island=EntryIsland.South)
 {
     var r=new Rig();
     r.Host.Game=r.Host.Game with {Territory=island==EntryIsland.North?1346u:1252u,ActiveFates=island==EntryIsland.North?[2072]:[1977]};
-    r.Host.AutoArrive=false;r.Start(Cycle(island:island));r.Until(Phase.Moving);r.Host.NavBusy=true;return r;
+    r.Start(Cycle(island:island));r.Until(Phase.WaitingFate);
+    r.Host.AutoArrive=false;r.Until(Phase.Moving);r.Host.NavBusy=true;return r;
 }
 Test("pot completed en route cancels old navigation and reassesses without counting treasure",()=>
 {
@@ -960,7 +962,7 @@ Test("predicted preposition is never mistaken for an expired actual FATE",()=>
 });
 Test("FATE appearance then disappearance during preposition is remembered",()=>
 {
-    var r=FirstCycle(Cycle() with {PrepositionSeconds=300});NextTimer(r,Rig.Unix+200);r.Host.AutoArrive=false;r.Until(Phase.Moving);r.Host.NavBusy=true;
+    var r=FirstCycle(Cycle() with {PrepositionSeconds=300});NextTimer(r,Rig.Unix+200);r.Until(Phase.WaitingFate);r.Host.AutoArrive=false;r.Until(Phase.Moving);r.Host.NavBusy=true;
     r.Host.Game=r.Host.Game with {ActiveFates=[1977]};r.Step();
     r.Host.Game=r.Host.Game with {ActiveFates=[]};r.Step();r.Step(3);
     Check(r.Engine.State==Phase.EvaluatingWait,"event observed during approach was forgotten");
@@ -1004,7 +1006,8 @@ Test("a missed event does not reset an exhausted initial retry allowance",()=>
 {
     var r=FirstCycle(Cycle(retries:1));NextTimer(r,Rig.Unix+1500);
     r.Until(Phase.PreparingExit);r.Until(Phase.EvaluatingWait);r.Until(Phase.Choosing);
-    r.Host.AutoArrive=false;r.Host.Game=r.Host.Game with {ActiveFates=[1977]};r.Until(Phase.Moving);r.Host.NavBusy=true;
+    r.Host.Game=r.Host.Game with {ActiveFates=[1977]};r.Until(Phase.WaitingFate);
+    r.Host.AutoArrive=false;r.Until(Phase.Moving);r.Host.NavBusy=true;
     r.Host.Game=r.Host.Game with {ActiveFates=[]};r.Step();r.Step(3);Check(r.Engine.State==Phase.EvaluatingWait,"miss not reassessed");
     r.Host.NavBusy=false;NextTimer(r,Rig.Unix+1600);r.Until(Phase.Choosing);
     Check(r.Engine.Active && r.Engine.ReentriesAttempted==1 && r.Engine.RoundsCompleted==0 &&
@@ -2837,7 +2840,11 @@ Test($"south second chance via cave resolves {point}",()=>{
 });
 Test("south cave missing landing probes actual camp after bounded requests",()=>{
     var r=WithBackup(second:true,arrival:false);
-    Check(r.Host.Game.Position==Routes.Aetherytes[SouthRoute.Camp] && r.Host.IslandCrystalTargets.Count(s=>s=="水晶洞窟")==2 && !r.Host.Commands.Any(s=>s.StartsWith("/pdr ptp ")),"false landing");
+    var cave=IslandCrystals.All.Single(c=>c.AetheryteId==4929);
+    Check(IslandCrystals.InCampArea(1252,r.Host.Game.Position,10,4) &&
+          !IslandCrystals.AtCrystalLanding(r.Host.Game.Position,cave) &&
+          r.Host.IslandCrystalTargets.Count(s=>s=="水晶洞窟")==2 &&
+          !r.Host.Commands.Any(s=>s.StartsWith("/pdr ptp ")),"false landing");
     SolveSelf(r,PotPoints.For(1252,PotSide.Reroll)[0]);
     Check(r.Host.Camps==1,"returned again");
 });
@@ -4065,7 +4072,7 @@ Test("south pot travel from far away returns to camp landing, approaches crystal
     r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
     r.Until(Phase.WaitingFate);
     Check(r.Host.IslandTravelReturns == 1 && r.Host.IslandCrystalIds.SequenceEqual([4930u]) &&
-          r.Host.Moves.Any(p => NorthRoute.At(p, IslandCrystals.SouthCamp.CrystalPosition, 4.4f, 4)) &&
+          r.Host.Moves.Any(p => Vector3.Distance(p, IslandCrystals.SouthCamp.CrystalPosition) <= CrystalProximity.BaseInteractRadius) &&
           !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
         $"south far pot travel failed: returns={r.Host.IslandTravelReturns} ids={string.Join(',', r.Host.IslandCrystalIds)}");
 });
@@ -4086,7 +4093,7 @@ Test("south reroll approaches camp crystal when camp landing is far from physica
     r.Hint(new(HintKind.SecondChance));
     r.Until(Phase.AwaitingHint);
     Check(r.Host.IslandCrystalIds.SequenceEqual([4929u]) &&
-          r.Host.Moves.Any(p => NorthRoute.At(p, IslandCrystals.SouthCamp.CrystalPosition, 4.4f, 4)) &&
+          r.Host.Moves.Any(p => Vector3.Distance(p, IslandCrystals.SouthCamp.CrystalPosition) <= CrystalProximity.BaseInteractRadius) &&
           !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
         "south reroll did not walk to camp crystal before cave teleport");
 });
@@ -4095,13 +4102,13 @@ Test("south reroll walks back to cave crystal when drifted during cave probe the
     var r = WithBackup(second: true);
     r.Host.IslandCrystalIds.Clear();
     var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
-    // Still inside cave probe landing tolerance (32m), but outside native 6m interaction radius.
+    // Still inside cave probe landing tolerance (32m), but outside 3m crystal interaction radius.
     var drifted = cave.CrystalPosition + new Vector3(18, 0, 0);
     r.Host.Game = r.Host.Game with { Position = drifted };
     r.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
     r.Until(Phase.AwaitingHint);
     Check(r.Host.IslandCrystalIds.SequenceEqual([4928u]) &&
-          r.Host.Moves.Any(p => NorthRoute.At(p, cave.CrystalPosition, 4.4f, 4)) &&
+          r.Host.Moves.Any(p => Vector3.Distance(p, cave.CrystalPosition) <= CrystalProximity.BaseInteractRadius) &&
           !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
         $"drifted cave probe did not walk back and teleport to sanctum: ids={string.Join(',', r.Host.IslandCrystalIds)}");
 });
@@ -4671,6 +4678,221 @@ Test("audit south settling must wait two stable seconds after zoning", () =>
     Check(!r.Engine.Detail.Contains("收尾"), "did not resume after two stable seconds");
 });
 NativeCrystalTests.Run(Test, Check);
+Test("live incident 5.89m north camp position does not stop nav early and advances inside 3m", () =>
+{
+    var incident = new Vector3(884.0673f, 258.5f, 884.1343f);
+    var r = new Rig();
+    r.Host.Game = r.Host.Game with { Territory = 1346, Position = incident, ActiveFates = [2072] };
+    r.Host.AutoArrive = false;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 15 && r.Host.Moves.Count == 0; i++) r.Step();
+    Check(r.Host.Moves.Count == 1, "did not start navigation toward north camp crystal");
+    var probeAtIncident = r.Host.ProbeIslandCrystal(1346, incident);
+    Check(probeAtIncident.Found && !probeAtIncident.CanInteract && probeAtIncident.Distance3D > 5.8f,
+        $"incident position must be discovered but rejected for interaction: {probeAtIncident.Detail}");
+    var stopsBefore = r.Host.NavStops;
+    r.Step(3);
+    Check(r.Host.NavStops == stopsBefore && r.Host.IslandCrystalCalls == 0, "stopped nav or interacted prematurely at 5.89m");
+    var target = r.Host.Moves[^1];
+    Check(Vector3.Distance(target, IslandCrystals.NorthCamp.CrystalPosition) <= 2.6f, $"approach target too far: {target}");
+    r.Host.NavBusy = false;
+    r.Host.Game = r.Host.Game with { Position = target };
+    r.Until(Phase.WaitingFate, 30);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([5572u]), "did not teleport to 5572 after reaching allowed range");
+});
+Test("crystal discovered at 5.5m without entering 3m keeps approaching and stops only inside 3m", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.Single(c => c.AetheryteId == 4929);
+    var farShardPos = cave.CrystalPosition + new Vector3(5.5f, 0f, 0f);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = farShardPos, ActiveFates = [1977] };
+    r.Host.AutoArrive = false;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 15 && r.Host.Moves.Count == 0; i++) r.Step();
+    Check(r.Host.Moves.Count == 1 && r.Host.IslandCrystalCalls == 0, "should navigate closer from 5.5m instead of interacting");
+    Check(Vector3.Distance(r.Host.Moves[0], cave.CrystalPosition) <= 2.5f, "approach point not <= 2.5m");
+    r.Host.Game = r.Host.Game with { Position = cave.CrystalPosition + new Vector3(2.0f, 0f, 0f) };
+    r.Host.NavBusy = true;
+    r.Step(1);
+    Check(r.Host.NavStops >= 1, "did not stop owned navigation after entering <= 3m");
+    r.Host.NavBusy = false;
+    r.Until(Phase.WaitingFate, 30);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4947u]), "did not teleport after entering <= 3m");
+});
+Test("post-stop inertia drift beyond 3m refuses interaction and re-approaches", () =>
+{
+    var r = new Rig();
+    r.Host.Game = r.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(2.0f, 0f, 0f), ActiveFates = [2072] };
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 10 && r.Engine.Detail.Contains("等待"); i++) r.Step();
+    r.Host.Game = r.Host.Game with { Position = NorthRoute.Camp + new Vector3(4.5f, 0f, 0f) };
+    r.Host.AutoArrive = false;
+    for (var i = 0; i < 10 && r.Host.Moves.Count == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 0 && r.Host.Moves.Count >= 1, "interacted after drifting beyond 3m instead of re-approaching");
+    r.Host.NavBusy = false;
+    r.Host.Game = r.Host.Game with { Position = r.Host.Moves[^1] };
+    r.Until(Phase.WaitingFate, 30);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([5572u]), "did not recover interaction after re-approach");
+});
+Test("live crystal object offset and hitbox radius drive approach coordinate instead of static ref", () =>
+{
+    var r = new Rig();
+    r.Host.CrystalObjectOffset = new Vector3(5f, 0f, 0f);
+    r.Host.CrystalHitboxRadius = 1.6f;
+    var livePos = NorthRoute.Camp + r.Host.CrystalObjectOffset;
+    r.Host.Game = r.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(12f, 0f, 0f), ActiveFates = [2072] };
+    r.Host.AutoArrive = false;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 15 && r.Host.Moves.Count == 0; i++) r.Step();
+    var move = r.Host.Moves[0];
+    var distFromLive = Vector2.Distance(new(move.X, move.Z), new(livePos.X, livePos.Z));
+    Check(distFromLive >= 1.6f + CrystalProximity.MinSurfaceClearance - 0.05f &&
+          distFromLive <= CrystalProximity.AllowedInteractDistance(1.6f),
+        $"nav target did not respect live object offset & hitbox: move={move}, live={livePos}, dist={distFromLive}");
+    r.Host.NavBusy = false;
+    r.Host.Game = r.Host.Game with { Position = move };
+    r.Until(Phase.WaitingFate, 30);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([5572u]), "did not interact using live crystal object");
+});
+Test("unloaded or untargetable crystal falls back to static approach without calling InteractWithObject", () =>
+{
+    var r = new Rig();
+    r.Host.CrystalLoaded = false;
+    r.Host.Game = r.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(2f, 0f, 0f), ActiveFates = [2072] };
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 18; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 0, "interacted with unloaded crystal");
+    r.Host.CrystalLoaded = true;
+    r.Host.CrystalTargetable = false;
+    for (var i = 0; i < 8; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 0, "interacted with untargetable crystal");
+    r.Host.CrystalTargetable = true;
+    r.Until(Phase.WaitingFate, 30);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([5572u]), "did not interact once crystal became targetable");
+});
+Test("first menu timeout or too-far error actively re-approaches closer and second attempt succeeds", () =>
+{
+    foreach (var kind in new[] { CrystalFailureKind.MenuTimeout, CrystalFailureKind.TooFar })
+    {
+        var r = new Rig();
+        r.Host.ScriptedCrystalFailures.Enqueue(kind);
+        r.Host.Game = r.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(2.8f, 0f, 0f), ActiveFates = [2072] };
+        r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+        r.Until(Phase.WaitingFate, 60);
+        Check(r.Host.IslandCrystalCalls == 2, $"{kind}: expected 2 attempts, got {r.Host.IslandCrystalCalls}");
+        Check(r.Host.Moves.Count >= 1 &&
+              Vector2.Distance(new(r.Host.Moves[0].X, r.Host.Moves[0].Z), new(NorthRoute.Camp.X, NorthRoute.Camp.Z)) <= 1.7f,
+            $"{kind}: re-approach did not move closer (~1.5m)");
+    }
+});
+Test("repeated crystal failures or blocked destination are bounded and enter recovery", () =>
+{
+    var rBlocked = NorthCampTrip(NorthRoute.Camp);
+    rBlocked.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.DestinationBlocked);
+    rBlocked.Until(Phase.Recovering, 40);
+    Check(rBlocked.Host.CampCrystalCalls == 1 && rBlocked.Engine.RecoveryCount == 1,
+        $"blocked destination should fail immediately: calls={rBlocked.Host.CampCrystalCalls}");
+
+    var rFail = NorthCampTrip(NorthRoute.Camp);
+    rFail.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.TooFar);
+    rFail.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.MenuTimeout);
+    rFail.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.MenuTimeout);
+    rFail.Until(Phase.Recovering, 80);
+    Check(rFail.Host.CampCrystalCalls <= 3 && rFail.Engine.RecoveryCount == 1,
+        $"repeated failures must stay bounded: calls={rFail.Host.CampCrystalCalls}");
+});
+Test("submitted crystal teleport does not re-interact or re-submit before landing", () =>
+{
+    var r = NorthCampTrip(NorthRoute.Camp);
+    r.Host.AutoPotTeleportArrival = false;
+    r.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.SubmittedPending);
+    for (var i = 0; i < 40 && r.Host.CampCrystalCalls == 0; i++) r.Step();
+    Check(r.Host.CampCrystalCalls == 1, "setup did not submit first crystal request");
+    r.Step(30);
+    Check(r.Host.CampCrystalCalls == 1, $"re-submitted while SubmittedPending: calls={r.Host.CampCrystalCalls}");
+    r.Host.Game = r.Host.Game with { Position = IslandCrystals.All.Single(c => c.AetheryteId == 5572).LandingPosition };
+    r.Until(Phase.WaitingFate, 10);
+});
+Test("re-approach applies consistent 3m rule on south reroll cave/region and north reroll with wind handoff", () =>
+{
+    var rSouth = new Rig();
+    rSouth.Host.CampArrival = true;
+    rSouth.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rSouth.Until(Phase.Fighting);
+    rSouth.Host.Game = rSouth.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rSouth.Until(Phase.AwaitingHint);
+    rSouth.Hint(new(HintKind.Found));
+    SelfOpen(rSouth, true);
+    rSouth.Host.PotObject = null;
+    rSouth.Host.IslandCrystalIds.Clear();
+    rSouth.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.TooFar);
+    rSouth.Host.Game = rSouth.Host.Game with { Position = IslandCrystals.SouthCamp.CrystalPosition + new Vector3(2.8f, 0f, 0f) };
+    rSouth.Hint(new(HintKind.SecondChance));
+    rSouth.Until(Phase.AwaitingHint, 60);
+    Check(rSouth.Host.IslandCrystalIds.SequenceEqual([4929u, 4929u]) && rSouth.Host.Moves.Count >= 1,
+        $"South reroll cave did not re-approach and succeed: ids={string.Join(',', rSouth.Host.IslandCrystalIds)}");
+
+    var rNorth = NorthSecond();
+    rNorth.Host.CampCrystalCalls = 0;
+    rNorth.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.MenuTimeout);
+    rNorth.Hint(new(HintKind.Direction, Direction.West, DistanceBand.VeryFar));
+    for (var i = 0; i < 60 && !rNorth.Engine.TreasureDetail.Contains("风脉"); i++) rNorth.Step();
+    Check(rNorth.Host.CampCrystalCalls == 2 && rNorth.Engine.TreasureDetail.Contains("风脉"),
+        $"North reroll did not re-approach and reach Wind handoff: calls={rNorth.Host.CampCrystalCalls}, detail={rNorth.Engine.TreasureDetail}");
+});
+Test("death combat zoning buff1531 stop external takeover and 600s deadline are respected during re-approach", () =>
+{
+    var rStop = new Rig();
+    rStop.Host.Game = rStop.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(5.5f, 0f, 0f), ActiveFates = [2072] };
+    rStop.Host.AutoArrive = false;
+    rStop.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 15 && rStop.Host.Moves.Count == 0; i++) rStop.Step();
+    rStop.Engine.Stop(rStop.Time);
+    Check(rStop.Engine.State == Phase.Idle && rStop.Host.IslandCrystalCalls == 0, "Stop did not cancel approach");
+
+    var rBuff = new Rig();
+    rBuff.Host.Game = rBuff.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(5.5f, 0f, 0f), ActiveFates = [2072] };
+    rBuff.Host.AutoArrive = false;
+    rBuff.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 15 && rBuff.Host.Moves.Count == 0; i++) rBuff.Step();
+    rBuff.Host.Game = rBuff.Host.Game with { HasTreasureStatus = true };
+    rBuff.Step(2);
+    Check(rBuff.Host.IslandCrystalCalls == 0 && rBuff.Engine.Detail.Contains("指引财宝"), "Buff 1531 did not pause approach");
+
+    var rDead = new Rig();
+    rDead.Host.Game = rDead.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(5.5f, 0f, 0f), ActiveFates = [2072] };
+    rDead.Host.AutoArrive = false;
+    rDead.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRevive: true, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 15 && rDead.Host.Moves.Count == 0; i++) rDead.Step();
+    rDead.Host.Game = rDead.Host.Game with { Dead = true };
+    rDead.Step(1);
+    Check(rDead.Engine.State == Phase.Reviving && rDead.Host.IslandCrystalCalls == 0, "Death did not enter Reviving during approach");
+
+    var rRound = new Rig();
+    rRound.Host.CampArrival = true;
+    rRound.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rRound.Until(Phase.Fighting);
+    rRound.Host.Game = rRound.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rRound.Until(Phase.AwaitingHint);
+    rRound.Hint(new(HintKind.Found));
+    SelfOpen(rRound, true);
+    rRound.Host.PotObject = null;
+    rRound.Host.ScriptedCrystalFailures.Enqueue(CrystalFailureKind.TooFar);
+    rRound.Host.Game = rRound.Host.Game with { Position = IslandCrystals.SouthCamp.CrystalPosition + new Vector3(2.8f, 0f, 0f) };
+    rRound.Hint(new(HintKind.SecondChance));
+    rRound.Until(Phase.SearchingCandidates, 30);
+    rRound.Step(605);
+    Check(rRound.Engine.State == Phase.AbandoningTreasure && rRound.Engine.TreasureRoundsAbandoned == 1,
+        $"re-approach reset 600s round deadline: state={rRound.Engine.State}, detail={rRound.Engine.Detail}");
+
+    var rExt = new Rig();
+    rExt.Host.NavBusy = true;
+    rExt.Host.Game = rExt.Host.Game with { Territory = 1346, Position = NorthRoute.Camp + new Vector3(2.0f, 0f, 0f), ActiveFates = [2072] };
+    rExt.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.North, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    var stopsExt = rExt.Host.NavStops;
+    rExt.Step(15);
+    Check(rExt.Host.NavStops == stopsExt && rExt.Host.IslandCrystalCalls == 0, "stopped external navigation during crystal approach");
+});
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
 
@@ -4776,9 +4998,35 @@ sealed class FakeHost : IAutomationHost
     public bool ConfirmCamp()=>false;
     public int NorthTravelReturns,NorthTravelConfirms,CampCrystalCalls,IslandTravelReturns,IslandTravelConfirms,IslandCrystalCalls;
     public bool TravelReturnAccepted=true,TravelReturnArrival=true,TravelReturnNeedsConfirm,CampCrystalAccepted=true;
+    public Vector3 CrystalObjectOffset {get;set;}
+    public float CrystalHitboxRadius {get;set;}
+    public bool CrystalLoaded {get;set;}=true;
+    public bool CrystalTargetable {get;set;}=true;
+    public bool CrystalActive {get;set;}
+    public bool CrystalSubmitted {get;set;}
+    public CrystalFailureKind CrystalLastFailure {get;set;}=CrystalFailureKind.None;
+    public uint CrystalSequence {get;set;}
+    public readonly Queue<CrystalFailureKind> ScriptedCrystalFailures=[];
+    public CrystalProbe ProbeIslandCrystal(uint territory,Vector3 position)
+    {
+        if(!CrystalLoaded || !CrystalTargetable)return CrystalProbe.Missing;
+        IslandCrystal? best=null;var bestPos=Vector3.Zero;var nearestSq=CrystalProximity.DiscoveryRadius*CrystalProximity.DiscoveryRadius;
+        foreach(var c in IslandCrystals.All)
+        {
+            if(c.Territory!=territory)continue;
+            var objPos=c.CrystalPosition+CrystalObjectOffset;
+            var dSq=Vector3.DistanceSquared(position,objPos);
+            if(!float.IsFinite(dSq) || dSq>nearestSq)continue;
+            nearestSq=dSq;best=c;bestPos=objPos;
+        }
+        return best==null ? CrystalProbe.Missing :
+            CrystalProbe.FromLiveObject(territory,position,best.AetheryteId,best.ObjectId,(ulong)best.ObjectId,bestPos,CrystalHitboxRadius);
+    }
     public bool NearIslandCrystal(uint territory,Vector3 position) =>
-        IslandCrystals.FindNearbyInteractable(territory,position)!=null;
-    public void CancelIslandCrystal(string reason) { }
+        ProbeIslandCrystal(territory,position).CanInteract;
+    public CrystalAttemptState ReadIslandCrystalState() =>
+        new(CrystalActive,CrystalSubmitted,CrystalLastFailure,IslandCrystalDiagnostic,CrystalSequence);
+    public void CancelIslandCrystal(string reason) { CrystalActive=false; }
     public string IslandCrystalDiagnostic="";
     public readonly List<string> IslandCrystalTargets=[];
     public readonly List<uint> IslandCrystalIds=[];
@@ -4836,6 +5084,18 @@ sealed class FakeHost : IAutomationHost
         IslandCrystalTargets.Add(target.Name);
         IslandCrystalIds.Add(placeId);
         diagnostic=IslandCrystalDiagnostic;
+        if(ScriptedCrystalFailures.Count>0)
+        {
+            var kind=ScriptedCrystalFailures.Dequeue();
+            CrystalSequence++;
+            CrystalLastFailure=kind;
+            CrystalSubmitted=kind==CrystalFailureKind.SubmittedPending;
+            IslandCrystalDiagnostic=kind.ToString();
+            diagnostic=IslandCrystalDiagnostic;
+            return true;
+        }
+        CrystalLastFailure=CrystalFailureKind.None;
+        CrystalSubmitted=false;
         if(!CampCrystalAccepted)return false;
         if(HasAethernetSequence && AutoAdvanceAethernetSequence){AethernetSequence++;AethernetStatus=2;}
         if(AutoPotTeleportArrival)Game=Game with {Position=target.LandingPosition};

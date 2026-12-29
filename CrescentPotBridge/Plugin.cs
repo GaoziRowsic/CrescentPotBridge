@@ -41,6 +41,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     [PluginService] internal static ITargetManager Targets { get; private set; } = null!;
     [PluginService] internal static ISeStringEvaluator Strings { get; private set; } = null!;
     [PluginService] internal static IDtrBar Dtr { get; private set; } = null!;
+    [PluginService] internal static IToastGui Toast { get; private set; } = null!;
 
     private const string Command = "/potbridge";
     private readonly Configuration config;
@@ -90,6 +91,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         Framework.Update += OnUpdate;
         Chat.LogMessage += OnLogMessage;
         Chat.ChatMessage += OnChat;
+        Toast.ErrorToast += OnErrorToast;
         Client.TerritoryChanged += OnTerritoryChanged;
         Pi.UiBuilder.Draw += Draw;
         Pi.UiBuilder.OpenMainUi += Open;
@@ -98,7 +100,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.4已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.5已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -115,10 +117,12 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     }
     private void OnTerritoryChanged(uint territory)
     {
-        EndCrystal("区域变化，放弃旧窗口控制");
+        EndCrystal("区域变化，放弃旧窗口控制", CrystalFailureKind.SubmittedPending);
         crystalWasOccupied = false;
         crystalSettleUntil = 0;
         crystalDetail = "";
+        crystalLastFailure = CrystalFailureKind.None;
+        crystalLastSubmitted = false;
         nextLinkerRead = 0;
         linker = new(false, "", [], "区域变化后重新读取计时。");
         hints.Clear();
@@ -161,6 +165,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     {
         if (disposed) return;
         var text = message.OriginalMessage.ExtractText().Trim();
+        if (crystal != null && message.LogKind == XivChatType.ErrorMessage)
+            OnCrystalErrorText(text);
         if(config.Controller==TreasureController.Dynamic && engine.Active &&
             PotReward.IsSelfReward((ushort)message.LogKind,(byte)message.SourceKind,(byte)message.TargetKind,text,Objects.LocalPlayer?.Name.ToString() ?? ""))
         {
@@ -842,7 +848,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     {
         if (disposed) return;
         disposed = true;
-        Framework.Update -= OnUpdate; Chat.LogMessage -= OnLogMessage; Chat.ChatMessage -= OnChat; Client.TerritoryChanged -= OnTerritoryChanged;
+        Framework.Update -= OnUpdate; Chat.LogMessage -= OnLogMessage; Chat.ChatMessage -= OnChat; Toast.ErrorToast -= OnErrorToast; Client.TerritoryChanged -= OnTerritoryChanged;
         Pi.UiBuilder.Draw -= Draw; Pi.UiBuilder.OpenMainUi -= Open; Pi.UiBuilder.OpenConfigUi -= Open;
         Commands.RemoveHandler(Command);
         requests.Clear(); hints.Clear();

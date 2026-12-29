@@ -95,8 +95,47 @@ static class NativeCrystalTests
             foreach(var item in new[]{new CrystalEntry(1252,4929,true),new CrystalEntry(1252,4929,false,true)})
             {
                 var job = Start();
-                check(job.Inspect(window,[new(1252,4927),item],0,1,false,out _)==CrystalDecision.Close && job.SubmittedAt==null,"blocked target");
+                check(job.Inspect(window,[new(1252,4927),item],0,1,false,out _)==CrystalDecision.Close &&
+                      job.SubmittedAt==null && job.FailureKind==CrystalFailureKind.DestinationBlocked,"blocked target");
             }
+        });
+        test("crystal proximity separates discovery from 3m interaction and protects hitbox clearance", () =>
+        {
+            var northCamp = IslandCrystals.NorthCamp.CrystalPosition;
+            var incidentPlayer = new System.Numerics.Vector3(884.0673f, 258.5f, 884.1343f);
+            var probe = CrystalProbe.FromLiveObject(1346, incidentPlayer, 5571, 2015429, 10, northCamp, 0f);
+            check(probe.Found && !probe.CanInteract && probe.Distance3D > 5.8f && probe.Distance3D < 6.0f,
+                $"expected ~5.89m rejected: {probe.Detail}");
+            var closer = new System.Numerics.Vector3(882.0f, 259.74f, 880.06f);
+            var okProbe = CrystalProbe.FromLiveObject(1346, closer, 5571, 2015429, 10, northCamp, 0f);
+            check(okProbe.CanInteract && okProbe.Distance3D <= 3.0f, $"expected <=3m allowed: {okProbe.Detail}");
+            // Large hitbox never places approach point inside collision and keeps allowed distance safe.
+            var pt = IslandCrystals.ApproachPoint(incidentPlayer, northCamp, CrystalProximity.PrimaryApproachStandoff, 1.8f, 0);
+            var horizDist = System.Numerics.Vector2.Distance(new(pt.X, pt.Z), new(northCamp.X, northCamp.Z));
+            check(horizDist >= 1.8f + CrystalProximity.MinSurfaceClearance - 0.01f &&
+                  horizDist <= CrystalProximity.AllowedInteractDistance(1.8f), $"unsafe hitbox standoff={horizDist}");
+            // Angle rotation changes approach direction on retry.
+            var pt0 = IslandCrystals.ApproachPoint(incidentPlayer, northCamp, CrystalProximity.PrimaryApproachStandoff, 0f, 0);
+            var pt1 = IslandCrystals.ApproachPoint(incidentPlayer, northCamp, CrystalProximity.CloserApproachStandoff, 0f, 1);
+            check(System.Numerics.Vector2.Distance(new(pt0.X, pt0.Z), new(pt1.X, pt1.Z)) > 0.8f, "reapproach did not rotate angle");
+            // Height difference > 3m rejects interaction even when horizontally close.
+            var highProbe = CrystalProbe.FromLiveObject(1346, northCamp + new System.Numerics.Vector3(1f, 3.5f, 0f), 5571, 2015429, 10, northCamp, 0f);
+            check(!highProbe.CanInteract, "height difference over 3m should reject interaction");
+        });
+        test("native crystal correlates too-far error only to active unopened crystal interaction", () =>
+        {
+            var job = Start();
+            check(!job.TryAcceptTooFarError("目标距离太远，无法咏唱技能。", 0.5, true, false, false), "spell error misclassified");
+            check(!job.TryAcceptTooFarError("距离太远。", 0.5, false, false, false), "wrong target accepted");
+            check(!job.TryAcceptTooFarError("距离太远。", 0.5, true, true, false), "combat error accepted");
+            check(!job.TryAcceptTooFarError("距离太远。", 0.5, true, false, true), "casting error accepted");
+            check(!job.TryAcceptTooFarError("距离太远。", 3.0, true, false, false), "late error accepted");
+            check(job.TryAcceptTooFarError("距离太远。", 0.5, true, false, false) &&
+                  job.FailureKind == CrystalFailureKind.TooFar, "correlated too-far rejected");
+
+            var afterMenu = Start();
+            afterMenu.ObserveWindow(window.Address, window.Addon);
+            check(!afterMenu.TryAcceptTooFarError("距离太远。", 0.5, true, false, false), "too-far accepted after menu opened");
         });
     }
 }

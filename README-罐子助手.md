@@ -1,8 +1,8 @@
-# 新月岛罐子助手 v1.0.0.4
+# 新月岛罐子助手 v1.0.0.5
 
 作者 **Gaozi** · 内部名称 `CrescentPotBridge` · Windows x64 · .NET 10 · 国服 Dalamud API 15
 
-本版通过游戏魔路菜单传送。已在任一岛内或幻境村时，无需安装 Lifestream。从其他地点自动前往幻境村仍需 Lifestream。DR 继续负责进退岛等操作。请以 [当前前置说明](README.md) 和 [v1.0.0.4 更新说明](RELEASE-NOTES-v1.0.0.4.md) 为准。
+本版通过游戏魔路菜单传送，并收紧了水晶交互距离与靠近重试逻辑。已在任一岛内或幻境村时，无需安装 Lifestream。从其他地点自动前往幻境村仍需 Lifestream。DR 继续负责进退岛等操作。请以 [当前前置说明](README.md) 和 [v1.0.0.5 更新说明](RELEASE-NOTES-v1.0.0.5.md) 为准。
 
 在游戏中输入 `/potbridge` 打开主窗口，核对版本号并点击“检查前置”。下方旧版记录中的传送方式和前置要求仅供查阅。
 

@@ -9,6 +9,10 @@ public readonly record struct CrystalWindow(ushort Addon, nint Address, nint Dat
 
 public enum CrystalDecision { Wait, Submit, Close, Release }
 
+public enum CrystalFailureKind { None, TooFar, MenuTimeout, DestinationBlocked, ExternalTakeover, SubmittedPending, StateChanged }
+
+public readonly record struct CrystalAttemptState(bool Active, bool Submitted, CrystalFailureKind LastFailure, string Detail, uint Sequence = 0);
+
 // One interaction, one source object, at most one selection. Store identity values only.
 // The caller re-reads the live addon and agent on every framework tick.
 public sealed class NativeCrystal
@@ -19,6 +23,8 @@ public sealed class NativeCrystal
     public IslandCrystal Destination { get; }
     public double Started { get; }
     public double? SubmittedAt { get; private set; }
+    public bool WindowObserved => firstAddress != 0;
+    public CrystalFailureKind FailureKind { get; private set; } = CrystalFailureKind.None;
     private CrystalWindow? owned;
     private nint firstAddress;
     private ushort firstId;
@@ -67,15 +73,21 @@ public sealed class NativeCrystal
         if (owned == null && now - Started >= 6) return Release("菜单首次核验时已超时");
         if (cancel && owned == null) return Release("未确认窗口归属");
         owned = window;
-        if (cancel) return CrystalDecision.Close;
+        if (cancel)
+        {
+            FailureKind = CrystalFailureKind.StateChanged;
+            return CrystalDecision.Close;
+        }
         if (SubmittedAt is {} sent)
         {
+            FailureKind = CrystalFailureKind.SubmittedPending;
             if (now - sent < 8) return CrystalDecision.Wait;
             Detail = "提交后菜单仍未关闭";
             return CrystalDecision.Close;
         }
         if (now - Started >= 6)
         {
+            FailureKind = CrystalFailureKind.MenuTimeout;
             Detail = "魔路列表加载超时";
             return CrystalDecision.Close;
         }
@@ -96,6 +108,7 @@ public sealed class NativeCrystal
         }
         if (entries[match].Locked || entries[match].Unusable)
         {
+            FailureKind = CrystalFailureKind.DestinationBlocked;
             Detail = entries[match].Locked ? "目标水晶尚未解锁" : "目标水晶当前不可用";
             return CrystalDecision.Close;
         }
@@ -103,12 +116,35 @@ public sealed class NativeCrystal
         // TeleportToAetheryte takes an entry index, not AetheryteId.
         index = (byte)match;
         SubmittedAt = now;
+        FailureKind = CrystalFailureKind.SubmittedPending;
         Detail = $"已选择菜单第{match + 1}项，等待实际落点";
         return CrystalDecision.Submit;
     }
 
+    public static bool IsCrystalTooFarError(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (text.Contains("咏唱", StringComparison.Ordinal) || text.Contains("技能", StringComparison.Ordinal) ||
+            text.Contains("cast", StringComparison.OrdinalIgnoreCase) || text.Contains("spell", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("ability", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return text.Contains("距离太远", StringComparison.Ordinal) ||
+               text.Contains("too far", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool TryAcceptTooFarError(string text, double now, bool targetStillMatches, bool inCombat, bool casting)
+    {
+        if (SubmittedAt != null || WindowObserved || now - Started > 2.5 ||
+            !targetStillMatches || inCombat || casting || !IsCrystalTooFarError(text))
+            return false;
+        FailureKind = CrystalFailureKind.TooFar;
+        Detail = "游戏提示距离太远，提前结束等待并重新靠近";
+        return true;
+    }
+
     private CrystalDecision Release(string reason)
     {
+        FailureKind = CrystalFailureKind.ExternalTakeover;
         Detail = reason;
         return CrystalDecision.Release;
     }
