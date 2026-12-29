@@ -84,60 +84,25 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
             return Reject("请检查北岛续罐避怪距离、重新规划及重试间隔。");
         if (!Enum.IsDefined(runOptions.TreasureNavigation)) return Reject("请选择有效的自主寻宝导航插件。");
         var dualMode = runOptions.AfterPot == CompletionAction.SingleWorldDualIsland;
-        var runtimeNinjaDisabled = false;
-        string? ninjaStartupNotice = null;
+        string? ninjaWarning = null;
+        var recommendGearset = false;
         if(runOptions.UsesNavex && (dualMode || runOptions.EntryIsland==EntryIsland.North))
         {
             var north=runOptions.North;
             if(north.RefinementSteps is <0 or >12)return Reject("北岛续罐补探步数应为0～12。");
             if(runOptions.NeedsSafePlans && north.UseNinja)
             {
-                var curJob=host.ReadJob();
-                if(north.HideRange is <15 or >60 || north.ClearRange<=north.HideRange || north.ClearRange>90)
+                if(north.HideRange is <15 or >60 || north.ClearRange<=north.HideRange || north.ClearRange>90 ||
+                    north.NinjaSet is <1 or >100 || host.GearJob(north.NinjaSet)!=30)
+                    return Reject("请检查忍者套装编号和隐遁距离。");
+
+                recommendGearset = north.CombatSet == 0;
+                if(!recommendGearset)
                 {
-                    runtimeNinjaDisabled=true;
-                    ninjaStartupNotice="忍者隐遁距离设置无效，本次运行临时禁用自动切忍者，继续使用常规避怪。";
-                }
-                else if(north.NinjaSet is <1 or >100)
-                {
-                    runtimeNinjaDisabled=true;
-                    ninjaStartupNotice="忍者套装编号无效（需为 1～100），本次运行临时禁用自动切忍者，继续使用常规避怪。";
-                }
-                else if(north.CombatSet is <0 or >100)
-                {
-                    runtimeNinjaDisabled=true;
-                    ninjaStartupNotice="恢复套装编号无效（需为 0～100），本次运行临时禁用自动切忍者，继续使用常规避怪。";
-                }
-                else if(curJob.Job>0)
-                {
-                    var ninjaJob=host.GearJob(north.NinjaSet);
-                    if(ninjaJob!=30)
-                    {
-                        runtimeNinjaDisabled=true;
-                        ninjaStartupNotice=$"忍者套装 {north.NinjaSet} 无效或对应职业不是忍者（当前读取职业={ninjaJob}），本次运行临时禁用自动切忍者，继续使用常规避怪。";
-                    }
-                    else if(north.CombatSet==0)
-                    {
-                        ninjaStartupNotice="未指定恢复套装，将自动记录切换忍者前的套装。建议手动指定常用战斗套装，以提高死亡复活后的恢复可靠性。";
-                    }
-                    else
-                    {
-                        var combatJob=host.GearJob(north.CombatSet);
-                        if(combatJob==0)
-                        {
-                            runtimeNinjaDisabled=true;
-                            ninjaStartupNotice=$"指定的恢复套装 {north.CombatSet} 不存在，本次运行临时禁用自动切忍者，继续使用常规避怪。";
-                        }
-                        else if(curJob.Job!=30 && combatJob!=curJob.Job)
-                        {
-                            runtimeNinjaDisabled=true;
-                            ninjaStartupNotice=$"指定的恢复套装 {north.CombatSet}（职业 {combatJob}）与当前职业（{curJob.Job}）不一致，本次运行临时禁用自动切忍者，继续使用常规避怪。";
-                        }
-                    }
-                }
-                else if(north.CombatSet==0)
-                {
-                    ninjaStartupNotice="未指定恢复套装，将自动记录切换忍者前的套装。建议手动指定常用战斗套装，以提高死亡复活后的恢复可靠性。";
+                    var restoreGearJob = host.GearJob(north.CombatSet);
+                    var currentJob = host.ReadJob().Job;
+                    if(restoreGearJob==0 || currentJob>0 && restoreGearJob!=currentJob)
+                        ninjaWarning = $"恢复套装 {north.CombatSet} 无法读取或与当前职业不一致，本次运行临时禁用自动切忍者。";
                 }
             }
         }
@@ -163,20 +128,15 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         // Do not move it to a guessed origin and consume its direction there.
         if (snapshot.HasTreasureStatus) return Reject("角色已有“指引财宝”。请先完成当前寻宝，再启动新一轮。");
         options = runOptions; currentIsland = initialIsland;
+        NinjaDisabledForRun = ninjaWarning != null;
+        if(ninjaWarning != null)host.Notify(ninjaWarning);
+        if(recommendGearset)host.Notify("恢复套装设为 0，将自动记录切忍者前的套装。建议指定常用战斗套装，方便复活后恢复。");
         navigator = Navigator.Vnavmesh;
         treasureRoundAt=-1;TreasureRoundsAbandoned=0;forcedVisitRecovery=false;failureRetryAt=0;
         pendingIsland = null; comparisonArrival = false; dualSearch.Reset(); dynamicSearch = null;
         RecoveryCount=DeathsRecovered=ReviveRequestsIssued=0;suppressedApproachFate=0;recoveringExit=false;
         ResetEntrySession();
         ResetCurrencySession();
-        ClearGearRestoreOwnership();
-        ResetHide();
-        ClearConfirmedOpening();
-        ClearOpeningInteractionEvidence();
-        RuntimeNinjaDisabled = runtimeNinjaDisabled;
-        openingDangerRetreatRequested = false;
-        openingRetreating = false;
-        if(ninjaStartupNotice!=null)host.Notify(ninjaStartupNotice);
         character = snapshot.CharacterId;
         game = snapshot;
         RunId++; ProbeId++;
@@ -275,16 +235,16 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (suppressedApproachFate!=0 && !snapshot.ActiveFates.Contains(suppressedApproachFate)) suppressedApproachFate=0;
         if (snapshot.Ready && !snapshot.Zoning && !battleStarted && IsApproachState && CheckMissedApproach(now)) return;
         // A stalled reroll or north combat escape must still honour the user's round deadline before a phase timeout.
-        var northEscapeScope = options.UsesNavex && currentIsland==EntryIsland.North && escaping && (snapshot.HasTreasureStatus || OpeningNeedsSafety);
-        if((NorthRun || northEscapeScope || WaitingGearRestore) && snapshot.Ready && !snapshot.Zoning && CheckTreasureRoundTimeout(now))return;
-        if (!northEscapeScope && !WaitingGearRestore && now - stateAt > StateTimeout())
+        var northEscapeScope = options.UsesNavex && currentIsland==EntryIsland.North && escaping && snapshot.HasTreasureStatus;
+        if((NorthRun || northEscapeScope) && snapshot.Ready && !snapshot.Zoning && CheckTreasureRoundTimeout(now))return;
+        if (!northEscapeScope && !WaitingForGearRestore && now - stateAt > StateTimeout())
         {
             Fault(now,
                 $"{Label(State)}超时，已停止，未将命令派发视为成功。");
             return;
         }
         if (snapshot.Zoning || !snapshot.Ready) { stableSince = -1; return; }
-        if(!(NorthRun || northEscapeScope || WaitingGearRestore) && CheckTreasureRoundTimeout(now))return;
+        if(!(NorthRun || northEscapeScope) && CheckTreasureRoundTimeout(now))return;
         if(HandleNorthSafety(now))return;
         if(State==Phase.CurrencyPurchase)
         {
@@ -443,7 +403,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 if (snapshot.InCombat || snapshot.Casting || snapshot.HasTreasureStatus || host.NavigationBusy)
                 { nextAction = now + 10; break; }
                 if (now < nextAction) break;
-                if (adaptiveExit && !recoveringExit && !exitRequested && !switchedToNinjaByAssistant && snapshot.ActiveFates.Any(Zone.IsPot))
+                if (adaptiveExit && !recoveringExit && !exitRequested && snapshot.ActiveFates.Any(Zone.IsPot))
                 { adaptiveExit = false; AcceptIsland(now,"实际罐子FATE已出现，取消换岛，立即准备参战。"); break; }
                 if (!host.CheckCombatOwnership(out _)) break;
                 if (waitingBattleStop && !host.BattleStopConfirmed) break;
@@ -458,7 +418,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 {
                     islandVisits.Leave();
                     recoveringExit = false;
-                    OnArrivedVillageWithPendingGearRestore();
                     if (adaptiveExit)
                     {
                         adaptiveExit = false;
@@ -751,10 +710,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         StopBattle(); StopOwnNavigation(); host.RestoreMarkers();
         treasureId = 0; actualCoffer = false; openAttempts = 0; nextAction = now + 1;
-        openingDangerRetreatRequested = false;
-        openingRetreating = false;
-        ClearConfirmedOpening();
-        ClearOpeningInteractionEvidence();
         openingOrigin = Dynamic ? dynamicProbeOrigin : game.Position;
         if(Dynamic){dynamicInteractionAt=dynamicFirstInteractionAt=dynamicRewardAt=-100;dynamicRewardObject=0;}
         Change(Phase.Opening, now, "已发现财宝，识别附近可交互宝箱。");
@@ -829,41 +784,11 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         if (afterMovement==Phase.Opening && PlannedTreasure)
         {
-            TryLatchOpeningConfirmation(now);
-            if(HasConfirmedOpening())
-            {
-                openingRetreating=false;
-                CompleteDynamicOpening(now,rewardConfirmed:true);
-                return;
-            }
             if(!DynamicReady(now,false,true))return;
-            if(openingRetreating)
-            {
-                if(Vector3.Distance(game.Position,destination)<=3.5f && ClearAt(game.Position,now))
-                {
-                    var cooldown=Math.Max(3.0,Math.Min(options.DangerWaitSeconds,6.0));
-                    StopOwnNavigation();
-                    openingRetreating=false;
-                    destination=openingOrigin;
-                    movementStarted=now;
-                    planAt=now+cooldown;
-                    TreasureDetail="已退避至安全位置，等待短暂冷却后重新评估宝箱周围安全。";
-                    return;
-                }
-                if(now-movementStarted>Math.Min(options.NavigationSeconds,45) || !GuardedMove(now,destination,opening:false,precise:true))
-                {
-                    var cooldown=Math.Max(3.0,Math.Min(options.DangerWaitSeconds,6.0));
-                    ResetSafeRoute();
-                    openingRetreating=false;
-                    Change(Phase.Opening,now,"安全退避结束，短暂等待后重新评估宝箱周围安全。");
-                    planAt=now+cooldown;
-                }
-                return;
-            }
             if(Vector3.Distance(game.Position,destination)<=3.5f && ClearAt(game.Position,now))
             {StopOwnNavigation();nextAction=now+.5;Change(Phase.Opening,now,"已安全返回宝箱附近。");return;}
             if(now-movementStarted>options.NavigationSeconds){Fault(now,"复活后返回宝箱超时。");return;}
-            if(!GuardedMove(now,destination)){ResetSafeRoute();planAt=now+Math.Max(3.0,Math.Min(options.DangerWaitSeconds,6.0));}
+            if(!GuardedMove(now,destination)){ResetSafeRoute();planAt=now+options.DangerWaitSeconds;}
             return;
         }
         // Actual game FATE takes priority over a predicted side only while travelling to that pot.
@@ -1115,7 +1040,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         CancelCurrencyPurchase();
         CancelOwnedTravel();
         StopOwnNavigation(); StopBattle(); host.RestoreMarkers(); route = null;
-        ClearOpeningInteractionEvidence();
         entryRecoveryActive = recoveringTravel = false;
         CleanupNorth();
     }

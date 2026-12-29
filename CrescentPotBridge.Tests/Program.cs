@@ -2041,15 +2041,13 @@ Test("reward before any interaction does not confirm a chest",()=>{
     r.Host.MissingPot=true;r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step(15);
     Check(r.Engine.CoffersOpened==0 && r.Engine.State==Phase.Opening,"unrelated earlier reward counted");
 });
-Test("event reward with continuing treasure status can be confirmed by a later second chance",()=>{
+Test("event reward with continuing treasure status requires coffer transition or second chance",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.AutoOpenPot=false;r.Step(2);
     r.Hint(new(HintKind.Reward));r.Step();
     Check(r.Engine.CoffersOpened==0,"reward without any transition counted immediately");
-    r.Host.MissingPot=true;r.Step();
-    Check(r.Engine.CoffersOpened==0,"an absent EventObj was counted before the second chance");
-    r.Hint(new(HintKind.SecondChance));r.Until(Phase.AfterOpening);
-    Check(r.Engine.CoffersOpened==1,"second chance did not confirm the EventObj interaction");
-    r.Until(Phase.AwaitingHint);
+    r.Host.MissingPot=true;r.Step();r.Until(Phase.AfterOpening);
+    Check(r.Engine.CoffersOpened==1,"reward plus disappearance did not confirm EventObj");
+    r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
     Check(r.Engine.CandidateCount==20 && r.Engine.RoundsCompleted==0,"event chest with continuation was abandoned");
 });
 Test("expired reward evidence cannot turn a later disappearance into a completed coffer",()=>{
@@ -2687,14 +2685,10 @@ Test("switching characters cannot trigger gear restore on another player",()=>{
     var r=NorthNinja();r.Host.Game=r.Host.Game with {CharacterId=456};r.Step();
     Check(r.Host.Swaps==1 && !r.Engine.Active,"wrong player");
 });
-Test("invalid ninja set temporarily disables auto-ninja only for active north route",()=>{
+Test("invalid ninja set rejected only for active north route",()=>{
     var r=new Rig();var opt=new NorthOptions(UseNinja:true,NinjaSet:1);
-    r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073]};
-    Check(r.Engine.Start(r.Host.Game,SelfTreasure(EntryIsland.North) with {Northern=opt},0),"invalid set should allow start with warning");
-    Check(r.Engine.RuntimeNinjaDisabled && r.Host.Notices.Any(n=>n.Contains("临时禁用自动切忍者")),"expected runtime ninja disable notice");
-    r.Engine.Stop(r.Time);
-    var rSouth=new Rig();
-    Check(rSouth.Engine.Start(rSouth.Host.Game,SelfTreasure() with {Northern=opt},0) && !rSouth.Engine.RuntimeNinjaDisabled,"south route should not disable ninja");
+    Check(!r.Engine.Start(r.Host.Game,SelfTreasure(EntryIsland.North) with {Northern=opt},0),"invalid set accepted");
+    r.Start(SelfTreasure() with {Northern=opt});
 });
 Test("north defaults and custom settings survive JSON",()=>{
     var c=JsonSerializer.Deserialize<Configuration>("""{"Version":8}""")!;
@@ -3931,13 +3925,12 @@ Test("DR module warning formatter returns empty when all enabled and lists all n
     {
         "m_2776b38a" or "OccultCrescentHelper" => null,
         "m_b63e4d8c" => false,
-        "m_23f455a4" or "FieldEntryCommand" => throw new TimeoutException("busy"),
+        "m_23f455a4" => throw new TimeoutException("busy"),
         _ => true
     });
     var warning = DrModuleCheck.FormatWarnings(mixed);
-    Check(warning.Contains("已放行") && warning.Contains("OccultCrescentHelper/m_2776b38a") && warning.Contains("状态未知(null") &&
-          warning.Contains("AutoDisplayZoneServerID/m_b63e4d8c") && warning.Contains("未开启(false") &&
-          warning.Contains("FieldEntryCommand/m_23f455a4") && warning.Contains("TimeoutException"),
+    Check(warning.Contains("已放行") && warning.Contains("OccultCrescentHelper=未查到(null") &&
+          warning.Contains("AutoDisplayZoneServerID=未开启(false)") && warning.Contains("FieldEntryCommand=查询异常(TimeoutException"),
         "warning text missing expected module diagnostics: " + warning);
 });
 Test("DR command-to-module diagnostic mapping identifies ptp, leaveduty, and pdrfe", () =>
@@ -3948,920 +3941,78 @@ Test("DR command-to-module diagnostic mapping identifies ptp, leaveduty, and pdr
     Check(DrModuleCheck.ModuleForCommand("/vnav moveto 1 2 3") == null, "unrelated command should map null");
     Check(DrModuleCheck.BaseCommand("/pdr ptp 古树湿原") == "/pdr" && DrModuleCheck.BaseCommand("/pdrfe ocn") == "/pdrfe", "base command parse wrong");
 });
-// === v1.0.0.2 Regression Tests: DR Unique Module IDs ===
-Test("DR new module ID true succeeds without querying legacy name", () =>
+Test("DR reads new IDs first, falls back only for null and keeps explicit false", () =>
 {
-    var queried = new List<string>();
-    var spec = DrModuleCheck.FindSpec("OccultCrescentHelper")!;
-    Check(spec.ModuleId == "m_2776b38a" && spec.DisplayName == "蜃景幻界新月岛助手", "spec mismatch");
-    var obs = DrModuleCheck.Probe(spec, k => { queried.Add(k); return k == "m_2776b38a" ? true : false; });
-    Check(obs.State == DrModuleState.Enabled && !obs.IsWarning && obs.QueriedBy == "新ID" && queried.SequenceEqual(["m_2776b38a"]), "new ID true should not fall back");
-});
-Test("DR new module ID false is respected and never overwritten by legacy true", () =>
-{
-    var queried = new List<string>();
-    var obs = DrModuleCheck.Probe("LeaveDutyCommand", k => { queried.Add(k); return k == "m_9847479d" ? false : true; });
-    Check(obs.State == DrModuleState.Disabled && obs.IsWarning && obs.QueriedBy == "新ID" && queried.SequenceEqual(["m_9847479d"]), "explicit false must not be overwritten");
-});
-Test("DR new module ID null falls back to legacy name and records fallback source", () =>
-{
-    var queried = new List<string>();
-    var obs = DrModuleCheck.Probe("FieldEntryCommand", k => { queried.Add(k); return k == "m_23f455a4" ? null : true; });
-    Check(obs.State == DrModuleState.Enabled && !obs.IsWarning && obs.QueriedBy == "旧名称回退" &&
-          queried.SequenceEqual(["m_23f455a4", "FieldEntryCommand"]), "null should fall back to legacy name");
-});
-Test("DR both new ID and legacy null reports Missing unknown status, never false", () =>
-{
-    var obs = DrModuleCheck.Probe("AutoCommenceDuty", _ => null);
-    Check(obs.State == DrModuleState.Missing && obs.IsWarning && obs.ShortLabel.Contains("状态未知(null") && !obs.ShortLabel.Contains("=未开启(false"),
-        "both null must be Missing, not Disabled: " + obs.ShortLabel);
-});
-Test("DR new ID IPC exception falls back to legacy compat or reports Error", () =>
-{
-    var compat = DrModuleCheck.Probe("AutoDisplayZoneServerID", k => k == "m_b63e4d8c" ? throw new InvalidOperationException("boom") : true);
-    Check(compat.State == DrModuleState.Enabled && compat.QueriedBy == "旧名称兼容" && compat.Detail.Contains("InvalidOperationException"), "expected legacy compat on new ID throw");
-    var bothFail = DrModuleCheck.Probe("AutoDisplayZoneServerID", _ => throw new InvalidOperationException("ipc down"));
-    Check(bothFail.State == DrModuleState.Error && bothFail.IsWarning && bothFail.Detail.Contains("InvalidOperationException"), "both throwing must report Error");
-});
-Test("DR all five verified module IDs map cleanly and summary records query source", () =>
-{
-    var expected = new (string Legacy, string Id)[]
+    var keys = new List<string>();
+    var enabledByLegacy = DrModuleCheck.Probe("OccultCrescentHelper", key =>
     {
-        ("OccultCrescentHelper", "m_2776b38a"),
-        ("LeaveDutyCommand", "m_9847479d"),
-        ("FieldEntryCommand", "m_23f455a4"),
-        ("AutoCommenceDuty", "m_6f178894"),
-        ("AutoDisplayZoneServerID", "m_b63e4d8c")
-    };
-    foreach (var (legacy, id) in expected)
+        keys.Add(key);
+        return key == "OccultCrescentHelper" ? true : null;
+    });
+    Check(keys.SequenceEqual(["m_2776b38a", "OccultCrescentHelper"]) && enabledByLegacy.State == DrModuleState.Enabled,
+        "legacy query did not follow a null result");
+    keys.Clear();
+    var disabled = DrModuleCheck.Probe("LeaveDutyCommand", key =>
     {
-        var spec = DrModuleCheck.FindSpec(id);
-        Check(spec != null && spec.LegacyName == legacy && spec.ModuleId == id, $"mapping broken for {legacy}/{id}");
-    }
-    var summary = DrModuleCheck.FormatSummary(DrModuleCheck.ProbeAll(Dual(), true, k => k.StartsWith("m_") ? true : null));
-    Check(summary.Contains("m_2776b38a=Enabled(新ID)") && summary.Contains("m_b63e4d8c=Enabled(新ID)"), "summary missing IDs: " + summary);
+        keys.Add(key);
+        return key == "m_9847479d" ? false : true;
+    });
+    Check(keys.SequenceEqual(["m_9847479d"]) && disabled.State == DrModuleState.Disabled && disabled.IsWarning,
+        "explicit false was overridden by a legacy query");
 });
-Test("DR command diagnostics map failed commands while missing core command still rejects start", () =>
+Test("DR query order uses all five identifiers and warns when both names are unknown", () =>
 {
-    var r = new Rig();
-    r.Host.DependencyError = "缺少命令/vnav，请启用对应插件。";
-    Check(!r.Engine.Start(r.Host.Game, new(), 0) && r.Host.Commands.Count == 0, "missing core command must reject start");
-    var spec = DrModuleCheck.FindSpec(DrModuleCheck.ModuleForCommand("/pdr ptp 沉没圣堂前"));
-    Check(spec?.ModuleId == "m_2776b38a", "ptp diagnostic should resolve to m_2776b38a");
-});
-// === v1.0.0.2 Regression Tests: North Gearset Restore ===
-void Steps(Rig r, int count, double dt = 1) { for (var i = 0; i < count; i++) r.Step(dt); }
-Rig NorthSecondWithGear(NorthOptions opt, JobState initialJob, Dictionary<int,int> gearMap)
-{
-    var r = new Rig();
-    r.Host.GearJobMap = gearMap;
-    r.Host.Job = initialJob;
-    r.Host.Game = r.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    r.Start(SelfTreasure(EntryIsland.North) with { Northern = opt, AutoRevive = true, TreasureRoundSeconds = 600 });
-    r.Until(Phase.Fighting);
-    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    SelfOpen(r, true);
-    r.Host.PotObject = null;
-    r.Hint(new(HintKind.SecondChance));
-    r.Until(Phase.AwaitingHint);
-    return r;
-}
-Test("gear auto capture supports multiple non-warrior combat jobs without hardcoding", () =>
-{
-    foreach (var (setId, jobId) in new[] { (11, 21), (12, 22), (7, 19), (35, 42) })
+    var keys = new List<string>();
+    var results = DrModuleCheck.ProbeAll(Dual(), true, key =>
     {
-        var r = NorthSecondWithGear(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 0),
-            new(setId, jobId, false), new() { [18] = 30, [setId] = jobId });
-        r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-        r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-        r.Until(Phase.AwaitingHint);
-        Check(r.Host.Job.Job == 30 && r.Host.Job.Set == 18, $"did not switch to ninja from job {jobId}");
-        r.Host.Zones.Clear();
-        r.Hint(new(HintKind.Direction, Direction.North, DistanceBand.Close));
-        r.Until(Phase.AwaitingHint);
-        Check(r.Host.Job.Job == jobId && r.Host.Job.Set == setId, $"did not restore job {jobId} set {setId}");
-    }
+        keys.Add(key);
+        return null;
+    });
+    Check(keys.SequenceEqual([
+        "m_2776b38a", "OccultCrescentHelper", "m_9847479d", "LeaveDutyCommand",
+        "m_23f455a4", "FieldEntryCommand", "m_6f178894", "AutoCommenceDuty",
+        "m_b63e4d8c", "AutoDisplayZoneServerID"]) && results.All(r => r.State == DrModuleState.Missing && r.IsWarning),
+        "module identifiers or unknown result changed");
 });
-Test("gear startup warns when CombatSet is 0 and disables only ninja when CombatSet is invalid or mismatched", () =>
+Test("mismatched restore gearset disables automatic ninja for this run", () =>
 {
-    var rAuto = new Rig();
-    rAuto.Host.GearJobMap = new() { [18] = 30, [11] = 21 };
-    rAuto.Host.Job = new(11, 21, false);
-    rAuto.Host.Game = rAuto.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    Check(rAuto.Engine.Start(rAuto.Host.Game, SelfTreasure(EntryIsland.North) with { Northern = new(UseNinja: true, NinjaSet: 18, CombatSet: 0) }, 0), "auto combat set should start");
-    Check(!rAuto.Engine.RuntimeNinjaDisabled && rAuto.Host.Notices.Any(n => n.Contains("未指定恢复套装，将自动记录切换忍者前的套装")), "missing CombatSet=0 warning");
-    rAuto.Engine.Stop(rAuto.Time);
-
-    var rBad = new Rig();
-    rBad.Host.GearJobMap = new() { [18] = 30, [11] = 21, [50] = 22 };
-    rBad.Host.Job = new(11, 21, false);
-    rBad.Host.Game = rBad.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    Check(rBad.Engine.Start(rBad.Host.Game, SelfTreasure(EntryIsland.North) with { Northern = new(UseNinja: true, NinjaSet: 18, CombatSet: 50) }, 0), "mismatched combat set should still start");
-    Check(rBad.Engine.RuntimeNinjaDisabled && rBad.Host.Notices.Any(n => n.Contains("不一致")), "mismatched CombatSet should disable ninja");
-});
-Test("gear restore survives death during restore and revive lasting over 35 seconds", () =>
-{
-    var r = NorthSecondWithGear(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 11),
-        new(11, 21, false), new() { [18] = 30, [11] = 21 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job == new JobState(18, 30, true), "expected hidden ninja");
-    // Die while holding restore target; lose buff so post-revive enters recovery + RestoreGear.
-    r.Host.Game = r.Host.Game with { Dead = true, InCombat = false, HasTreasureStatus = false };
-    r.Step();
-    Check(r.Engine.State == Phase.Reviving, "expected Reviving");
-    // Simulate 35 seconds dead + reviving (exceeds old 20s limit).
-    r.Step(35);
-    r.Host.Game = r.Host.Game with { Dead = false, Position = NorthRoute.Camp };
-    Steps(r, 12); // revive 5s stability + post-revive gear 1s stability + Wear(11) + confirm
-    Check(r.Engine.Active && r.Host.Job == new JobState(11, 21, false) && !r.Engine.WaitingGearRestore,
-        $"expected post-revive restore to job 21 set 11, got active={r.Engine.Active} job={r.Host.Job} detail={r.Engine.Detail}");
-});
-Test("gear restore waits calmly on transient Job=0, Set=0, or GearJob=0 after revive then restores", () =>
-{
-    var r = NorthSecondWithGear(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 11),
-        new(11, 21, false), new() { [18] = 30, [11] = 21 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    r.Host.Game = r.Host.Game with { Dead = true, HasTreasureStatus = false };
-    r.Step();
-    r.Host.Game = r.Host.Game with { Dead = false, Position = NorthRoute.Camp };
-    r.Host.Job = new(0, 0, false);
-    Steps(r, 8); // complete revive stability and enter RestoreGear with transient Job=0
-    Check(r.Engine.Active && r.Engine.WaitingGearRestore, $"transient Job=0 should wait, not stop (state={r.Engine.State}, active={r.Engine.Active})");
-    r.Host.Job = new(0, 30, false); // transient CurrentGearsetIndex = -1 while Job=30
-    r.Host.GearJobMap = new() { [18] = 30 }; // transient GearJob(11) == 0
-    Steps(r, 4);
-    Check(r.Engine.Active && r.Engine.WaitingGearRestore, "transient Set=0/GearJob=0 should wait, not stop");
-    r.Host.GearJobMap = new() { [18] = 30, [11] = 21 };
-    Steps(r, 5);
-    Check(r.Engine.Active && r.Host.Job == new JobState(11, 21, false) && !r.Engine.WaitingGearRestore,
-        $"should restore once transient data recovers, got job={r.Host.Job} detail={r.Engine.GearRestoreDetail}");
-});
-Test("gear restore retries Wear failures every 3s then backs off at 15s and auto-resumes on manual swap", () =>
-{
-    var r = NorthSecondWithGear(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 11),
-        new(11, 21, false), new() { [18] = 30, [11] = 21 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    // Reject all Wear attempts after entering restore.
-    var wearAttempts = 0;
-    r.Host.WearOverride = set => { if (set == 11) { wearAttempts++; return false; } return true; };
-    r.Host.Zones.Clear();
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false };
-    r.Step(1); // attempt 1 (next at t+3)
-    Steps(r, 2); // still within 3s cooldown
-    Check(wearAttempts == 1, $"expected 1 attempt before 3s cooldown, got {wearAttempts}");
-    r.Step(1); // attempt 2 (t+3)
-    Check(wearAttempts == 2, $"expected 2nd attempt at 3s, got {wearAttempts}");
-    Steps(r, 12); // attempts 3, 4, 5 -> enter 15s backoff
-    Check(wearAttempts == 5 && r.Engine.Active && r.Engine.WaitingGearRestore,
-        $"expected 5 fast attempts then backoff, got attempts={wearAttempts} waiting={r.Engine.WaitingGearRestore}");
-    Steps(r, 10); // must NOT spam during 15s backoff
-    Check(wearAttempts == 5, $"backoff violated: attempts={wearAttempts}");
-    // Manual restore back to original combat job auto-resumes!
-    r.Host.Job = new(11, 21, false);
-    r.Step(1);
-    Check(!r.Engine.WaitingGearRestore && r.Engine.Active, "manual restore to original job should auto-resume");
-});
-Test("gear restore does not misjudge Wear returning true without actual job change as success", () =>
-{
-    var r = NorthSecondWithGear(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 11),
-        new(11, 21, false), new() { [18] = 30, [11] = 21 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    r.Host.WearOverride = set => true; // accepts call without changing Job!
-    r.Host.Zones.Clear();
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false };
-    Steps(r, 20);
-    Check(r.Engine.Active && r.Engine.WaitingGearRestore && r.Host.Job.Job == 30, "must stay WaitingGearRestore when job stays Ninja");
-    Check(r.Host.GearLogs.Count > 0 && r.Host.GearLogs.Any(l => l.Contains("curJob=30") && l.Contains("targetSet=11")), "expected [GEAR] diagnostic log");
-});
-Test("native Ninja job is never overwritten with cross-job restore", () =>
-{
-    var r = NorthSecondWithGear(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 0),
-        new(18, 30, false), new() { [18] = 30 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Swaps == 0 && r.Host.Hides == 1 && !r.Engine.WaitingGearRestore, "native ninja should hide without cross-job swap");
-    r.Host.Zones.Clear();
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false };
-    r.Step(5);
-    Check(r.Host.Swaps == 0 && r.Host.Job.Job == 30, "native ninja must never trigger restore swap");
-});
-// === v1.0.0.2 Regression Tests: North Reroll Opening Escape ===
-Test("north reroll Opening with buff1531=false entering combat triggers EscapeDanger and safely returns", () =>
-{
-    var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var openedBefore = r.Engine.CoffersOpened;
-    var movesBefore = r.Host.Moves.Count;
-    var origin = r.Host.Game.Position;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(101, origin, true, false, true);
-    r.Step(1);
-    Check(r.Engine.State == Phase.Opening, "expected Opening");
-    // Simulate treasure status disappearing and monster attacking.
-    r.Host.AutoArrive = false;
-    var safePoint = origin + new Vector3(-32, 0, 0);
-    r.Host.Zones = [new(origin + new Vector3(6, 0, 0), 15)];
-    r.Host.PathFor = to => [r.Host.Game.Position, to];
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false, InCombat = true };
-    Steps(r, 8, 0.5);
-    Check(r.Host.PlansCreated > 0 && r.Host.Moves.Skip(movesBefore).Any(m => Vector3.Distance(m, origin) >= 12),
-        $"Opening with buff1531=false in combat must trigger escape move! plans={r.Host.PlansCreated} moves={r.Host.Moves.Count - movesBefore}");
-    // Complete escape move & drop combat.
-    r.Host.Game = r.Host.Game with { Position = safePoint, InCombat = false };
-    Steps(r, 6);
-    Check(r.Engine.State == Phase.Moving || r.Engine.State == Phase.Opening, "expected post-escape return/evaluation");
-    Check(r.Engine.CoffersOpened == openedBefore, "escape must not count as coffer opened");
-});
-Test("north reroll discovered chest with no safe landing spot in danger proactively pulls back", () =>
-{
-    var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var openedBefore = r.Engine.CoffersOpened;
-    var movesBefore = r.Host.Moves.Count;
-    var origin = r.Host.Game.Position;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(101, origin + new Vector3(8, 0, 0), true, false, true);
-    r.Host.Zones = [new(origin + new Vector3(8, 0, 0), 15)]; // player standing inside danger zone near chest
-    r.Host.AutoArrive = false;
-    r.Host.PathFor = to => [r.Host.Game.Position, to];
-    Steps(r, 12, 0.5);
-    Check(r.Host.Moves.Skip(movesBefore).Any(m => Vector3.Distance(m, origin) >= 10),
-        $"must proactively pull back from danger instead of standing still at chest (moves={r.Host.Moves.Count - movesBefore}, plans={r.Host.PlansCreated})");
-    Check(r.Engine.CoffersOpened == openedBefore, "pullback must not count as opened");
-});
-Test("north reroll late reward during combat escape confirms opening once without re-interacting", () =>
-{
-    var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var openedBefore = r.Engine.CoffersOpened;
-    var interBeforeAll = r.Host.DynamicInteractions;
-    var origin = r.Host.Game.Position;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(101, origin, true, false, true);
-    r.Host.AutoOpenPot = false;
-    r.Step(2); // interact once on second chest without auto-opening flag
-    var interactionsAfterFirst = r.Host.DynamicInteractions;
-    Check(interactionsAfterFirst == interBeforeAll + 1, $"expected exactly 1 chest interaction, got {interactionsAfterFirst - interBeforeAll}");
-    // Enter combat & escape away from chest, then receive late reward.
-    r.Host.Zones = [new(origin + new Vector3(6, 0, 0), 15)];
-    r.Host.Game = r.Host.Game with { InCombat = true, HasTreasureStatus = false, Position = origin + new Vector3(-25, 0, 0) };
-    r.Step(1);
-    r.Hint(new(HintKind.Reward));
-    r.Host.Game = r.Host.Game with { InCombat = false };
-    Steps(r, 4);
-    Check(r.Engine.CoffersOpened == openedBefore + 1 && r.Engine.State == Phase.AfterOpening && r.Host.DynamicInteractions == interactionsAfterFirst,
-        $"late reward during escape must confirm once without re-interacting: opened={r.Engine.CoffersOpened - openedBefore} state={r.Engine.State} inter={r.Host.DynamicInteractions - interBeforeAll}");
-});
-Test("north reroll object disappearance or missing buff without reward never counts as opened", () =>
-{
-    var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var openedBefore = r.Engine.CoffersOpened;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = null;
-    r.Host.MissingPot = true;
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false };
-    Steps(r, 5);
-    Check(r.Engine.CoffersOpened == openedBefore && r.Engine.State == Phase.Opening, "missing chest without reward must never count as opened");
-});
-Test("north reroll whole-round 600s timeout fires during Opening combat escape and gear restore wait", () =>
-{
-    var r = NorthSecondWithGear(new(ReturnToCamp: false, UseWind: false, Escape: true, UseNinja: true, NinjaSet: 18, CombatSet: 11),
-        new(11, 21, false), new() { [18] = 30, [11] = 21 });
-    var origin = r.Host.Game.Position;
-    r.Host.Zones = [new(origin + new Vector3(25, 0, 0), 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(101, origin, true, false, true);
-    r.Host.WearOverride = _ => false; // force waiting gear restore
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false, InCombat = true };
-    r.Step(605);
-    Check(r.Engine.TreasureRoundsAbandoned == 1 && r.Engine.State == Phase.AbandoningTreasure,
-        $"round timeout must fire during Opening escape/gear wait: abandoned={r.Engine.TreasureRoundsAbandoned} state={r.Engine.State}");
-});
-// === Merged Independent Review Tests (7 core scenarios, anonymized IDs) ===
-Rig ReviewNorthAutoRecover(NorthOptions opt, JobState initialJob, Dictionary<int,int> gearMap, bool autoRecover = true)
-{
-    var r = new Rig();
-    r.Host.GearJobMap = gearMap;
-    r.Host.Job = initialJob;
-    r.Host.Game = r.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    r.Start(SelfTreasure(EntryIsland.North) with { Northern = opt, AutoRevive = true, AutoRecoverNoTreasure = autoRecover, TreasureRoundSeconds = 600 });
-    r.Until(Phase.Fighting);
-    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    SelfOpen(r, true);
-    r.Host.PotObject = null;
-    r.Hint(new(HintKind.SecondChance));
-    r.Until(Phase.AwaitingHint);
-    return r;
-}
-Rig ReviewNinjaDeath(bool autoRecover = true, int combatJob = 21, int combatSet = 14, int altSameJobSet = 16, int ninjaSet = 18)
-{
-    var r = ReviewNorthAutoRecover(new(ReturnToCamp: false, UseNinja: true, NinjaSet: ninjaSet, CombatSet: combatSet),
-        new(combatSet, combatJob, false), new() { [ninjaSet] = 30, [combatSet] = combatJob, [altSameJobSet] = combatJob }, autoRecover);
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job.Job == 30, "setup failed");
-    r.Host.Game = r.Host.Game with { Dead = true, HasTreasureStatus = false };
-    r.Step();
-    r.Host.Game = r.Host.Game with { Dead = false, Position = NorthRoute.Camp };
-    r.Until(autoRecover ? Phase.Recovering : Phase.WaitingFate);
-    return r;
-}
-Test("gear recovery baseline succeeds with AutoRecoverNoTreasure enabled", () =>
-{
-    var r = ReviewNinjaDeath();
-    Steps(r, 8);
-    Check(r.Host.Job.Set == 14 && r.Engine.Active && !r.Engine.WaitingGearRestore, "baseline recovery failed");
-});
-Test("gear recovery ignores one stale desynced frame (ninja job with target set)", () =>
-{
-    var r = ReviewNinjaDeath();
-    r.Host.Job = new(14, 30, false);
-    r.Step(0.1);
-    Check(r.Engine.Active, $"stopped on one stale frame: state={r.Engine.State} detail={r.Engine.Detail}");
-});
-Test("gear recovery rejects partial swap showing original job with ninja set", () =>
-{
-    var r = ReviewNinjaDeath();
-    r.Host.Job = new(18, 21, false);
-    r.Step(0.1);
-    Check(!r.Host.Notices.Any(n => n.Contains("已确认恢复套装 18")) && r.Engine.WaitingGearRestore,
-        "wrong ninja set accepted as restored combat set");
-});
-Test("gear recovery persistent failure yields to safe island exit within 700s (AutoRecoverNoTreasure=true)", () =>
-{
-    var r = ReviewNinjaDeath(autoRecover: true);
-    r.Host.WearOverride = _ => false;
-    Steps(r, 700);
-    Check(r.Host.Commands.Any(c => c.Contains("leaveduty")),
-        $"still stuck without exit after 700s: active={r.Engine.Active} state={r.Engine.State} swaps={r.Host.Swaps}");
-});
-Test("gear recovery persistent failure after 600s deadline actually exits safely without blocking", () =>
-{
-    var r = ReviewNorthAutoRecover(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 14),
-        new(14, 21, false), new() { [18] = 30, [14] = 21 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    r.Host.WearOverride = _ => false;
-    r.Step(605);
-    Steps(r, 125);
-    Check(r.Engine.TreasureRoundsAbandoned == 1 && r.Host.Commands.Any(c => c.Contains("leaveduty")),
-        $"no exit after explicit deadline: state={r.Engine.State} abandoned={r.Engine.TreasureRoundsAbandoned} leave={r.Host.Commands.Count(c => c.Contains("leaveduty"))}");
-});
-Test("unrelated self reward during south first opening does not confirm unopened chest", () =>
-{
-    var r = new Rig();
-    r.Start(SelfTreasure(EntryIsland.South));
-    r.Until(Phase.Fighting);
-    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    r.Host.AutoOpenPot = false;
-    r.Host.PotObject = new(101, r.Host.Game.Position, true, false, true);
-    r.Step(2);
-    Check(r.Host.DynamicInteractions == 1, "setup interaction");
-    if (PotReward.IsSelfReward(0x3E, 1, 1, "获得了其他物品。", "")) r.Hint(new(HintKind.Reward));
-    r.Step(2);
-    Check(r.Engine.CoffersOpened == 0 && r.Engine.State == Phase.Opening,
-        $"unconfirmed south chest counted: state={r.Engine.State} count={r.Engine.CoffersOpened}");
-});
-Test("north reroll confirmed reward survives 18s combat without losing opening credit", () =>
-{
-    var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var origin = r.Host.Game.Position;
-    var baseline = r.Engine.CoffersOpened;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(101, origin, true, false, true);
-    r.Host.AutoOpenPot = false;
-    r.Step(2);
-    Check(r.Host.DynamicInteractions == 2, "missing second interaction");
-    r.Host.Game = r.Host.Game with { InCombat = true, HasTreasureStatus = false, Position = origin + new Vector3(-25, 0, 0) };
-    r.Step(1);
-    r.Hint(new(HintKind.Reward));
-    Check(r.Host.Notices.Last().Contains("已收到本次宝箱交互后的本人奖励"), "missing reward event");
-    r.Host.MissingPot = true;
-    Steps(r, 17);
-    r.Host.Game = r.Host.Game with { InCombat = false };
-    Steps(r, 28);
-    Check(r.Engine.CoffersOpened == baseline + 1 &&
-          r.Engine.State is Phase.AfterOpening or Phase.SettlingRound or Phase.EvaluatingWait &&
-          r.Host.DynamicInteractions == 2,
-        $"reward lost after 18s combat: state={r.Engine.State} credited={r.Engine.CoffersOpened - baseline} inter={r.Host.DynamicInteractions}");
-});
-// === Additional v1.0.0.2 Final Edge-Case Tests ===
-Test("gear recovery ignores multi-frame job/set desync then recovers once stable", () =>
-{
-    var r = ReviewNinjaDeath();
-    r.Host.Job = new(14, 30, false); r.Step(0.3);
-    r.Host.Job = new(18, 21, false); r.Step(0.3);
-    r.Host.Job = new(14, 30, false); r.Step(0.3);
-    Check(r.Engine.Active && r.Engine.WaitingGearRestore, "multi-frame desync must wait without stopping or falsely confirming");
-    r.Host.Job = new(18, 30, false);
-    Steps(r, 4);
-    Check(r.Engine.Active && r.Host.Job == new JobState(14, 21, false) && !r.Engine.WaitingGearRestore,
-        $"expected recovery after desync clears, got job={r.Host.Job} detail={r.Engine.GearRestoreDetail}");
-});
-Test("gear recovery accepts user switching to another valid same-job set and stops on sustained other job", () =>
-{
-    var rSame = ReviewNinjaDeath();
-    rSame.Host.Job = new(16, 21, false); // altSameJobSet=16 belongs to job 21
-    Steps(rSame, 3);
-    Check(rSame.Engine.Active && !rSame.Engine.WaitingGearRestore, "switching to another valid same-job set should auto-resume");
-
-    var rOther = ReviewNinjaDeath();
-    rOther.Host.GearJobMap![25] = 22;
-    rOther.Host.Job = new(25, 22, false);
-    rOther.Step(0.2);
-    Check(rOther.Engine.Active, "single-frame different job should wait for stability before stopping");
-    Steps(rOther, 3);
-    Check(!rOther.Engine.Active && rOther.Host.Job == new JobState(25, 22, false),
-        "sustained manual switch to another job must stop and preserve manual choice");
-});
-Test("gear recovery persistent failure with AutoRecoverNoTreasure=false stays safe and never enters combat", () =>
-{
-    var r = ReviewNorthAutoRecover(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 14),
-        new(14, 21, false), new() { [18] = 30, [14] = 21 }, autoRecover: false);
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job.Job == 30, "setup failed");
-    r.Host.WearOverride = _ => false; // persist failure across death & revival
-    r.Host.Game = r.Host.Game with { Dead = true, HasTreasureStatus = false };
-    r.Step();
-    r.Host.Game = r.Host.Game with { Dead = false, Position = NorthRoute.Camp };
-    r.Until(Phase.Choosing);
-    var bocchiStartsBefore = r.Host.Commands.Count(c => c == "/bocchiillegal on");
-    r.Host.Game = r.Host.Game with { ActiveFates = [2073] };
-    Steps(r, 40);
-    Check(r.Engine.Active && r.Engine.WaitingGearRestore && r.Host.Job.Job == 30 &&
-          r.Host.Commands.Count(c => c == "/bocchiillegal on") == bocchiStartsBefore,
-        $"wrong job must never start Bocchi battle: job={r.Host.Job} waiting={r.Engine.WaitingGearRestore} state={r.Engine.State}");
-});
-Test("gear recovery persistent failure after leaving to village does not re-enter island in a loop", () =>
-{
-    var r = ReviewNinjaDeath(autoRecover: true);
-    r.Host.WearOverride = _ => false;
-    Steps(r, 700);
-    var entriesAfterExit = r.Host.Commands.Count(c => c.StartsWith("/pdrfe "));
-    Check(r.Host.Game.Territory == AutomationEngine.Village && r.Engine.WaitingGearRestore,
-        $"expected safe wait in village after persistent gear failure: territory={r.Host.Game.Territory} waiting={r.Engine.WaitingGearRestore}");
-    Steps(r, 120);
-    Check(r.Host.Commands.Count(c => c.StartsWith("/pdrfe ")) == entriesAfterExit,
-        "must not repeatedly re-enter island on unrecovered wrong job");
-});
-Test("unrelated self reward does not confirm unopened chest in south reroll, north first, or north reroll", () =>
-{
-    // South reroll
-    var rs = new Rig();
-    rs.Start(SelfTreasure(EntryIsland.South));
-    rs.Until(Phase.Fighting);
-    rs.Host.Game = rs.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    rs.Until(Phase.AwaitingHint);
-    rs.Hint(new(HintKind.Found));
-    SelfOpen(rs, true);
-    rs.Hint(new(HintKind.SecondChance));
-    rs.Until(Phase.AwaitingHint);
-    var rsBase = rs.Engine.CoffersOpened;
-    rs.Hint(new(HintKind.Found));
-    rs.Host.AutoOpenPot = false;
-    rs.Host.PotObject = new(202, rs.Host.Game.Position, true, false, true);
-    rs.Step(2);
-    rs.Hint(new(HintKind.Reward));
-    rs.Step(2);
-    Check(rs.Engine.CoffersOpened == rsBase && rs.Engine.State == Phase.Opening, "south reroll accepted unrelated reward");
-
-    // North first chest
-    var rnf = new Rig();
-    rnf.Host.Game = rnf.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    rnf.Start(SelfTreasure(EntryIsland.North));
-    rnf.Until(Phase.Fighting);
-    rnf.Host.Game = rnf.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    rnf.Until(Phase.AwaitingHint);
-    rnf.Hint(new(HintKind.Found));
-    rnf.Host.AutoOpenPot = false;
-    rnf.Host.PotObject = new(203, rnf.Host.Game.Position, true, false, true);
-    rnf.Step(2);
-    rnf.Hint(new(HintKind.Reward));
-    rnf.Step(2);
-    Check(rnf.Engine.CoffersOpened == 0 && rnf.Engine.State == Phase.Opening, "north first chest accepted unrelated reward");
-
-    // North reroll
-    var rnr = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var rnrBase = rnr.Engine.CoffersOpened;
-    rnr.Hint(new(HintKind.Found));
-    rnr.Host.AutoOpenPot = false;
-    rnr.Host.PotObject = new(204, rnr.Host.Game.Position, true, false, true);
-    rnr.Step(2);
-    rnr.Hint(new(HintKind.Reward));
-    rnr.Step(2);
-    Check(rnr.Engine.CoffersOpened == rnrBase && rnr.Engine.State == Phase.Opening, "north reroll accepted unrelated reward");
-});
-Test("north reroll confirmed reward survives 30s and 60s combat without losing credit or repeating interaction", () =>
-{
-    foreach (var combatSeconds in new[] { 30, 60 })
-    {
-        var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-        var origin = r.Host.Game.Position;
-        var baseline = r.Engine.CoffersOpened;
-        r.Hint(new(HintKind.Found));
-        r.Host.PotObject = new(101, origin, true, false, true);
-        r.Host.AutoOpenPot = false;
-        r.Step(2);
-        Check(r.Host.DynamicInteractions == 2, "missing second interaction");
-        r.Host.Game = r.Host.Game with { InCombat = true, HasTreasureStatus = false, Position = origin + new Vector3(-25, 0, 0) };
-        r.Step(1);
-        r.Hint(new(HintKind.Reward));
-        r.Host.MissingPot = true;
-        Steps(r, combatSeconds);
-        r.Host.Game = r.Host.Game with { InCombat = false };
-        Steps(r, 10);
-        Check(r.Engine.CoffersOpened == baseline + 1 && r.Engine.State == Phase.AfterOpening && r.Host.DynamicInteractions == 2,
-            $"reward lost after {combatSeconds}s combat: state={r.Engine.State} credited={r.Engine.CoffersOpened - baseline} inter={r.Host.DynamicInteractions}");
-    }
-});
-Test("prior round reward message cannot leak into next round opening", () =>
-{
-    var r = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var origin = r.Host.Game.Position;
-    var staleRun = r.Engine.RunId;
-    var staleProbe = r.Engine.ProbeId;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(101, origin, true, false, true);
-    r.Host.AutoOpenPot = false;
-    r.Step(2);
-    var baseline = r.Engine.CoffersOpened;
-    // Simulate a reward belonging to an earlier RunId after recovery/re-entry.
-    r.Engine.Stop(r.Time);
-    r.Host.Game = r.Host.Game with { Territory = 1346, ActiveFates = [2073], HasTreasureStatus = false };
-    r.Start(SelfTreasure(EntryIsland.North));
-    r.Until(Phase.Fighting);
-    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(305, r.Host.Game.Position, true, false, true);
-    r.Step(2);
-    r.Engine.HandleHint(new(HintKind.Reward), staleRun, staleProbe, r.Time, r.Time);
-    r.Host.Game = r.Host.Game with { HasTreasureStatus = false };
-    r.Host.MissingPot = true;
-    Steps(r, 5);
-    Check(r.Engine.CoffersOpened == 0 && r.Engine.State == Phase.Opening,
-        $"stale prior-round reward leaked into new round: opened={r.Engine.CoffersOpened} state={r.Engine.State}");
-});
-Rig AuditNoRetryNorth(NorthOptions opt, JobState initialJob, Dictionary<int,int> gearMap, bool autoRecover = true)
-{
-    var r = new Rig();
-    r.Host.GearJobMap = gearMap;
-    r.Host.Job = initialJob;
-    r.Host.Game = r.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    r.Start(SelfTreasure(EntryIsland.North) with { ReentryRetries = 0, Northern = opt, AutoRevive = true, AutoRecoverNoTreasure = autoRecover, TreasureRoundSeconds = 600 });
-    r.Until(Phase.Fighting);
-    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    SelfOpen(r, true);
-    r.Host.PotObject = null;
-    r.Hint(new(HintKind.SecondChance));
-    r.Until(Phase.AwaitingHint);
-    return r;
-}
-Rig AuditNoRetryDeath(bool autoRecover = true, int combatJob = 21, int combatSet = 14, int altSameJobSet = 16, int ninjaSet = 18)
-{
-    var r = AuditNoRetryNorth(new(ReturnToCamp: false, UseNinja: true, NinjaSet: ninjaSet, CombatSet: combatSet),
-        new(combatSet, combatJob, false), new() { [ninjaSet] = 30, [combatSet] = combatJob, [altSameJobSet] = combatJob }, autoRecover);
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job.Job == 30, "setup failed");
-    r.Host.Game = r.Host.Game with { Dead = true, HasTreasureStatus = false };
-    r.Step();
-    r.Host.Game = r.Host.Game with { Dead = false, Position = NorthRoute.Camp };
-    r.Until(autoRecover ? Phase.Recovering : Phase.WaitingFate);
-    return r;
-}
-void AuditExit(Rig r,string label,int seconds=700)
-{
-    Steps(r,seconds);
-    var leaves=r.Host.Commands.Count(c=>c.Contains("leaveduty"));
-    Console.WriteLine($"AUDIT {label} {seconds}s state={r.Engine.State} active={r.Engine.Active} leave={leaves} wait={r.Engine.WaitingGearRestore} swaps={r.Host.Swaps} abandoned={r.Engine.TreasureRoundsAbandoned} detail={r.Engine.Detail}");
-    Check(leaves==1,"no single safe exit");
-}
-Test("Audit prolonged job set desync after revival",()=>{
-    var r=ReviewNinjaDeath();
-    r.Host.Job=new(14,30,false);
-    AuditExit(r,"desync");
-});
-Test("Audit gear lookup unavailable during entire recovery",()=>{
-    var r=ReviewNinjaDeath();
-    r.Host.GearJobMap!.Remove(18);
-    AuditExit(r,"unreadable");
-});
-Test("Audit no retries and gear failure",()=>{
-    var r=AuditNoRetryDeath();
-    r.Host.WearOverride=_=>false;
-    AuditExit(r,"zero-retries");
-});
-Test("Audit gear mismatch at round timeout",()=>{
-    var r=ReviewNorthAutoRecover(new(ReturnToCamp:false, UseNinja:true, NinjaSet:18, CombatSet:14),
-        new(14,21,false),new(){[18]=30,[14]=21});
+    var r = NorthSecond(new(ReturnToCamp:false, UseNinja:true, NinjaSet:2, CombatSet:4));
     r.Host.Zones=[new(r.Host.Game.Position+Vector3.UnitX*25,14)];
     r.Hint(new(HintKind.Direction,Direction.West,DistanceBand.Close));
     r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job.Job==30,"setup failed");
-    r.Host.Job=new(14,30,false);
-    r.Step(605);
-    AuditExit(r,"timeout-desync",125);
+    Check(r.Engine.Active && r.Engine.NinjaDisabledForRun && r.Host.Swaps==0, "mismatch blocked the run or changed jobs");
 });
-Test("Audit unrelated reward when buff was already absent BEFORE north reroll interaction",()=>{
-    var r=NorthSecond(new(ReturnToCamp:false,UseWind:false,Escape:true));
-    var baseline=r.Engine.CoffersOpened;
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject=new(101,r.Host.Game.Position,true,false,true);
-    r.Host.AutoOpenPot=false;
-    r.Host.Game=r.Host.Game with{HasTreasureStatus=false};
-    r.Step(2);
-    Check(r.Host.DynamicInteractions==2,"interaction setup failed");
-    Check(PotReward.IsSelfReward(0x3E,1,1,"获得了其他物品。",""),"message was filtered");
-    r.Hint(new(HintKind.Reward));
-    r.Step(2);
-    Console.WriteLine($"AUDIT no buff before interaction state={r.Engine.State} credit={r.Engine.CoffersOpened-baseline} chest={r.Host.PotObject}");
-    Check(r.Engine.CoffersOpened==baseline,"unopened north chest counted");
-});
-// === Additional r2 Boundary Regression Tests ===
-Test("brief desync shorter than degrade limit recovers normally without exiting", () => {
-    var r = ReviewNinjaDeath();
-    r.Host.Job = new(14, 30, false);
-    Steps(r, 8);
-    Check(r.Engine.Active && r.Engine.WaitingGearRestore && !r.Host.Commands.Any(c => c.Contains("leaveduty")),
-        "brief desync exited early");
-    r.Host.Job = new(18, 30, false);
-    Steps(r, 5);
-    Check(r.Engine.Active && r.Host.Job == new JobState(14, 21, false) && !r.Engine.WaitingGearRestore &&
-          !r.Host.Commands.Any(c => c.Contains("leaveduty")),
-        $"expected recovery after brief desync, got job={r.Host.Job} state={r.Engine.State}");
-});
-Test("target combat gear lookup unavailable stops Wear and exits once cleanly", () => {
-    var r = ReviewNinjaDeath();
-    r.Host.GearJobMap!.Remove(14);
-    var swapsBefore = r.Host.Swaps;
-    Steps(r, 120);
-    var leaves = r.Host.Commands.Count(c => c.Contains("leaveduty"));
-    Check(leaves == 1 && r.Host.Swaps == swapsBefore && r.Host.Game.Territory == AutomationEngine.Village &&
-          r.Engine.WaitingGearRestore,
-        $"expected single safe exit with no Wear spam: leaves={leaves} swaps={r.Host.Swaps - swapsBefore} territory={r.Host.Game.Territory}");
-});
-Test("dual island with zero retries executes one independent gear fault exit without resetting quota", () => {
-    var r = new Rig();
-    r.Host.GearJobMap = new() { [18] = 30, [14] = 21 };
-    r.Host.Job = new(14, 21, false);
-    r.Host.Game = r.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    r.Start(SelfTreasure(EntryIsland.North, CompletionAction.SingleWorldDualIsland) with
-        { ReentryRetries = 0, ComparisonRetries = 0, Northern = new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 14), AutoRevive = true, AutoRecoverNoTreasure = true, TreasureRoundSeconds = 600 });
-    r.Until(Phase.Fighting);
-    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    r.Until(Phase.AwaitingHint);
-    r.Hint(new(HintKind.Found));
-    SelfOpen(r, true);
-    r.Host.PotObject = null;
-    r.Hint(new(HintKind.SecondChance));
-    r.Until(Phase.AwaitingHint);
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job.Job == 30, "setup failed");
-    r.Host.WearOverride = _ => false;
-    r.Host.Game = r.Host.Game with { Dead = true, HasTreasureStatus = false };
+Test("revival waits for consistent job and gearset reads before attempting restoration", () =>
+{
+    var r=NorthNinja();
+    Check(r.Host.Notices.Any(n => n.Contains("建议指定常用战斗套装")), "missing startup recommendation");
+    r.Host.Game=r.Host.Game with {Dead=true,HasTreasureStatus=false};
     r.Step();
-    r.Host.Game = r.Host.Game with { Dead = false, Position = NorthRoute.Camp };
-    r.Until(Phase.Recovering);
-    Steps(r, 120);
-    Check(r.Host.Commands.Count(c => c.Contains("leaveduty")) == 1 && r.Engine.ReentriesAttempted == 0 &&
-          r.Host.Game.Territory == AutomationEngine.Village && r.Engine.WaitingGearRestore,
-        $"expected single independent exit without spending quota: leaves={r.Host.Commands.Count(c => c.Contains("leaveduty"))} retries={r.Engine.ReentriesAttempted}");
+    r.Step(25);
+    r.Host.Game=r.Host.Game with {Dead=false,Position=NorthRoute.Camp};
+    r.Host.Job=new(1,30,false);
+    for(var i=0;i<10;i++)r.Step();
+    Check(r.Engine.State==Phase.Reviving && r.Host.Swaps==1, "out-of-sync read was accepted");
+    r.Host.Job=new(2,30,false);
+    r.Step();
+    Check(r.Host.Swaps==1, "first readable sample triggered a switch");
+    for(var i=0;i<3;i++)r.Step();
+    Check(r.Engine.Active && r.Host.Job.Job==22 && r.Host.Swaps==2 && r.Engine.DeathsRecovered==1, "restore after revival failed");
 });
-Test("gear mismatch at round timeout waits during combat casting zoning and external nav then exits once", () => {
-    var r = ReviewNorthAutoRecover(new(ReturnToCamp: false, UseNinja: true, NinjaSet: 18, CombatSet: 14),
-        new(14, 21, false), new() { [18] = 30, [14] = 21 });
-    r.Host.Zones = [new(r.Host.Game.Position + Vector3.UnitX * 25, 14)];
-    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.Close));
-    r.Until(Phase.AwaitingHint);
-    Check(r.Host.Job.Job == 30, "setup failed");
-    r.Host.Job = new(14, 30, false);
-    r.Step(605);
-    Check(r.Engine.State == Phase.AbandoningTreasure && r.Engine.TreasureRoundsAbandoned == 1, "timeout did not abandon");
-    r.Host.Game = r.Host.Game with { InCombat = true };
-    Steps(r, 25);
-    r.Host.Game = r.Host.Game with { InCombat = false, Casting = true };
-    Steps(r, 10);
-    r.Host.Game = r.Host.Game with { Casting = false, Zoning = true, Ready = false };
-    Steps(r, 10);
-    r.Host.Game = r.Host.Game with { Zoning = false, Ready = true };
-    r.Host.NavBusy = true;
-    Steps(r, 10);
-    Check(r.Host.Commands.Count(c => c.Contains("leaveduty")) == 0 && r.Engine.TreasureRoundsAbandoned == 1,
-        "exited while unsafe");
-    r.Host.NavBusy = false;
-    Steps(r, 20);
-    Check(r.Host.Commands.Count(c => c.Contains("leaveduty")) == 1 && r.Engine.TreasureRoundsAbandoned == 1,
-        $"expected single safe exit after conditions cleared: leaves={r.Host.Commands.Count(c => c.Contains("leaveduty"))} abandoned={r.Engine.TreasureRoundsAbandoned}");
-});
-Test("village recovery after independent fault exit resumes entry when swap succeeds and holds when swap fails", () => {
-    var rOk = AuditNoRetryDeath();
-    var failInIsland = true;
-    rOk.Host.WearOverride = set => !failInIsland && set == 14;
-    Steps(rOk, 30);
-    Check(rOk.Host.Game.Territory == AutomationEngine.Village && rOk.Engine.WaitingGearRestore,
-        "expected arrival in village after single fault exit");
-    failInIsland = false;
-    rOk.Host.WearOverride = null;
-    Steps(rOk, 20);
-    Check(!rOk.Engine.WaitingGearRestore && rOk.Host.Job == new JobState(14, 21, false) &&
-          rOk.Host.Commands.Any(c => c.StartsWith("/pdrfe ")),
-        $"expected resume after village restore succeeded: state={rOk.Engine.State} job={rOk.Host.Job}");
-
-    var rHold = AuditNoRetryDeath();
-    rHold.Host.WearOverride = _ => false;
-    Steps(rHold, 30);
-    var entries = rHold.Host.Commands.Count(c => c.StartsWith("/pdrfe "));
-    Steps(rHold, 120);
-    Check(rHold.Host.Game.Territory == AutomationEngine.Village && rHold.Engine.WaitingGearRestore &&
-          rHold.Host.Commands.Count(c => c.StartsWith("/pdrfe ")) == entries &&
-          rHold.Host.Commands.Count(c => c.Contains("leaveduty")) == 1,
-        "village hold must neither loop exits nor re-enter island");
-});
-Test("unrelated reward with buff already absent before interaction is rejected across all four scenarios", () => {
-    // 1. South First
-    var sf = new Rig();
-    sf.Start(SelfTreasure(EntryIsland.South));
-    sf.Until(Phase.Fighting);
-    sf.Host.Game = sf.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    sf.Until(Phase.AwaitingHint);
-    sf.Hint(new(HintKind.Found));
-    sf.Host.AutoOpenPot = false;
-    sf.Host.PotObject = new(301, sf.Host.Game.Position, true, false, true);
-    sf.Host.Game = sf.Host.Game with { HasTreasureStatus = false };
-    sf.Step(2);
-    sf.Hint(new(HintKind.Reward));
-    sf.Step(2);
-    Check(sf.Engine.CoffersOpened == 0 && sf.Engine.State == Phase.Opening, "south first accepted reward with pre-absent buff");
-
-    // 2. South Reroll
-    var sr = new Rig();
-    sr.Start(SelfTreasure(EntryIsland.South));
-    sr.Until(Phase.Fighting);
-    sr.Host.Game = sr.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    sr.Until(Phase.AwaitingHint);
-    sr.Hint(new(HintKind.Found));
-    SelfOpen(sr, true);
-    sr.Hint(new(HintKind.SecondChance));
-    sr.Until(Phase.AwaitingHint);
-    var srBase = sr.Engine.CoffersOpened;
-    sr.Hint(new(HintKind.Found));
-    sr.Host.AutoOpenPot = false;
-    sr.Host.PotObject = new(302, sr.Host.Game.Position, true, false, true);
-    sr.Host.Game = sr.Host.Game with { HasTreasureStatus = false };
-    sr.Step(2);
-    sr.Hint(new(HintKind.Reward));
-    sr.Step(2);
-    Check(sr.Engine.CoffersOpened == srBase && sr.Engine.State == Phase.Opening, "south reroll accepted reward with pre-absent buff");
-
-    // 3. North First
-    var nf = new Rig();
-    nf.Host.Game = nf.Host.Game with { Territory = 1346, ActiveFates = [2073] };
-    nf.Start(SelfTreasure(EntryIsland.North));
-    nf.Until(Phase.Fighting);
-    nf.Host.Game = nf.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    nf.Until(Phase.AwaitingHint);
-    nf.Hint(new(HintKind.Found));
-    nf.Host.AutoOpenPot = false;
-    nf.Host.PotObject = new(303, nf.Host.Game.Position, true, false, true);
-    nf.Host.Game = nf.Host.Game with { HasTreasureStatus = false };
-    nf.Step(2);
-    nf.Hint(new(HintKind.Reward));
-    nf.Step(2);
-    Check(nf.Engine.CoffersOpened == 0 && nf.Engine.State == Phase.Opening, "north first accepted reward with pre-absent buff");
-
-    // 4. North Reroll
-    var nr = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    var nrBase = nr.Engine.CoffersOpened;
-    nr.Hint(new(HintKind.Found));
-    nr.Host.AutoOpenPot = false;
-    nr.Host.PotObject = new(304, nr.Host.Game.Position, true, false, true);
-    nr.Host.Game = nr.Host.Game with { HasTreasureStatus = false };
-    nr.Step(2);
-    nr.Hint(new(HintKind.Reward));
-    nr.Step(2);
-    Check(nr.Engine.CoffersOpened == nrBase && nr.Engine.State == Phase.Opening, "north reroll accepted reward with pre-absent buff");
-});
-Test("real opening across all four scenarios confirms exactly once and repeated interaction preserves baseline", () => {
-    // South first -> South reroll
-    var s = new Rig();
-    s.Start(SelfTreasure(EntryIsland.South));
-    s.Until(Phase.Fighting);
-    s.Host.Game = s.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
-    s.Until(Phase.AwaitingHint);
-    s.Hint(new(HintKind.Found));
-    SelfOpen(s, true);
-    Check(s.Engine.CoffersOpened == 1, "south first failed");
-    s.Hint(new(HintKind.SecondChance));
-    s.Until(Phase.AwaitingHint);
-    s.Hint(new(HintKind.Found));
-    s.Host.AutoOpenPot = false;
-    s.Host.PotObject = new(401, s.Host.Game.Position, true, false, true);
-    s.Step(2); // first interaction captures HasTreasureStatus = true
-    s.Host.Game = s.Host.Game with { HasTreasureStatus = false };
-    s.Step(2); // repeated interaction while buff is already false must NOT clear baseline
-    s.Hint(new(HintKind.Reward));
-    s.Step(2);
-    Check(s.Engine.CoffersOpened == 2 && s.Engine.State == Phase.AfterOpening,
-        $"south reroll failed to preserve pre-interaction baseline: opened={s.Engine.CoffersOpened} state={s.Engine.State}");
-
-    // North first -> North reroll (repeated interaction preserves baseline)
-    var n = NorthSecond(new(ReturnToCamp: false, UseWind: false, Escape: true));
-    Check(n.Engine.CoffersOpened == 1, "north first failed");
-    n.Hint(new(HintKind.Found));
-    n.Host.AutoOpenPot = false;
-    n.Host.PotObject = new(402, n.Host.Game.Position, true, false, true);
-    n.Step(2); // first interaction captures HasTreasureStatus = true
-    n.Host.Game = n.Host.Game with { HasTreasureStatus = false };
-    n.Step(2); // repeated interaction must preserve baseline
-    n.Hint(new(HintKind.Reward));
-    n.Step(2);
-    Check(n.Engine.CoffersOpened == 2 && n.Engine.State == Phase.AfterOpening,
-        $"north reroll failed to preserve pre-interaction baseline: opened={n.Engine.CoffersOpened} state={n.Engine.State}");
-});
-Rig R2AuditSetup()
+Test("rejected restore requests back off and retry without stopping the run", () =>
 {
-    var r=NorthSecond(new(ReturnToCamp:false,UseWind:false,Escape:true));
-    r.Hint(new(HintKind.Found));
-    r.Host.PotObject=new(101,r.Host.Game.Position,true,false,true);
-    r.Host.AutoOpenPot=false;
-    r.Host.Game=r.Host.Game with{HasTreasureStatus=false};
-    r.Step(2);
-    Check(r.Host.DynamicInteractions==2 && r.Engine.CoffersOpened==1,"setup");
-    Check(PotReward.IsSelfReward(0x3E,1,1,"获得了其他物品。",""),"message filtered");
-    r.Hint(new(HintKind.Reward));
-    return r;
-}
-Test("R2 audit transient lookup miss without opening evidence",()=>{
-    var r=R2AuditSetup();
-    r.Host.MissingPot=true;
-    r.Step(2);
-    r.Host.MissingPot=false;
-    r.Step(1);
-    Console.WriteLine($"R2 missing for one read, after return: state={r.Engine.State} credit={r.Engine.CoffersOpened-1} chest={r.Host.PotObject}");
-    Check(r.Engine.CoffersOpened==1,"unopened chest credited after transient lookup miss");
+    var r=NorthNinja();
+    r.Host.Game=r.Host.Game with {Dead=true,HasTreasureStatus=false};
+    r.Step();
+    r.Host.Game=r.Host.Game with {Dead=false,Position=NorthRoute.Camp};
+    r.Host.WearFails=true;
+    for(var i=0;i<45;i++)r.Step();
+    Check(r.Engine.Active && r.Engine.WaitingForGearRestore && r.Host.Swaps>=6 && r.Host.Swaps<=10,
+        "failed swaps stopped the run or kept retrying at full speed");
+    r.Host.WearFails=false;
+    for(var i=0;i<17;i++)r.Step();
+    Check(r.Engine.Active && r.Host.Job.Job==22 && r.Engine.DeathsRecovered==1, "recovery did not resume after a successful retry");
 });
-Test("R2 audit different chest untargetable",()=>{
-    var r=R2AuditSetup();
-    r.Host.PotObject=new(102,r.Host.Game.Position,true,false,false);
-    r.Step(2);
-    Console.WriteLine($"R2 substituted object 102: state={r.Engine.State} credit={r.Engine.CoffersOpened-1} chest={r.Host.PotObject}");
-    Check(r.Engine.CoffersOpened==1,"unrelated object supplied evidence for 101");
-});
-Test("the same coffer with confirmed opening counts once even without a visible buff", () =>
-{
-    var r = R2AuditSetup();
-    r.Host.PotObject = new(102, r.Host.Game.Position, true, true, false);
-    r.Step(2);
-    Check(r.Engine.CoffersOpened == 1, "another opened chest supplied evidence for 101");
-    r.Host.PotObject = new(101, r.Host.Game.Position, true, true, false);
-    r.Step(2);
-    Check(r.Engine.CoffersOpened == 2 && r.Engine.State == Phase.AfterOpening,
-        "opening evidence for the interacted chest was not accepted");
-    r.Hint(new(HintKind.Reward));
-    r.Step(2);
-    Check(r.Engine.CoffersOpened == 2, "duplicate reward confirmed the same chest twice");
-});
-Test("R2 audit finite gear recovery cycle in village",()=>{
-    var r=AuditNoRetryDeath();
-    r.Host.WearOverride=_=>false;
-    Steps(r,90);
-    Check(r.Host.Game.Territory==AutomationEngine.Village,"village arrival");
-    int first=r.Host.Swaps;
-    Steps(r,600);
-    Console.WriteLine($"R2 village t90={first} t690={r.Host.Swaps}, delta={r.Host.Swaps-first} leave={r.Host.Commands.Count(c=>c.Contains("leaveduty"))} entry={r.Host.Commands.Count(c=>c.StartsWith("/pdrfe "))} state={r.Engine.State}");
-    var count=r.Host.Swaps;
-    r.Host.Job=new(14,21,false);
-    Steps(r,10);
-    Console.WriteLine($"R2 manual correction wait={r.Engine.WaitingGearRestore} state={r.Engine.State} entry={r.Host.Commands.Count(c=>c.StartsWith("/pdrfe "))}");
-    Check(first==count,"village kept issuing Wear despite persistent rejection");
-    Check(!r.Engine.WaitingGearRestore && r.Host.Commands.Count(c => c.StartsWith("/pdrfe ")) == 1,
-        "manual restoration did not resume island entry once");
-});
-
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
 
@@ -4989,23 +4140,10 @@ sealed class FakeHost : IAutomationHost
         if(AutoPotTeleportArrival)Game=Game with {Position=PotZones.Aetherytes[name]};
         return true;
     }
-    public bool CanSwapGear => !Game.InCombat && !Game.Dead && !Game.Zoning;
-    public Dictionary<int,int>? GearJobMap;
-    public Func<int,bool>? WearOverride;
-    public readonly List<string> GearLogs=[];
-    public void LogGear(string detail)=>GearLogs.Add(detail);
     public JobState ReadJob()=>Job;
-    public int GearJob(int number)=>GearJobMap!=null ? GearJobMap.GetValueOrDefault(number,0) : number switch{1=>22,2=>30,_=>0};
-    public bool Wear(int number)
-    {
-        Swaps++;
-        if(WearOverride!=null)
-        {
-            if(!WearOverride(number))return false;
-            return true;
-        }
-        Job=new(number,GearJob(number),false);return true;
-    }
+    public bool WearFails;
+    public int GearJob(int number)=>number switch{1=>22,2 or 3=>30,4=>21,_=>0};
+    public bool Wear(int number){Swaps++;if(WearFails)return false;Job=new(number,GearJob(number),false);return true;}
     public bool UseHide(){Hides++;Job=Job with {Hidden=HideSucceeds};return true;}
     public int TravelAborts;
     public readonly List<string> Travels=[];

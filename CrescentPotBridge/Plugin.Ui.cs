@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private bool pendingResize;
     private Vector2 lastFullWindowSize = new(880, 560);
     private bool? dependenciesOk;
+    private bool dependenciesHaveWarning;
 
     // Dark Plum-Obsidian & Rose-Berry Theme (inspired by modern card-based Dalamud layouts)
     private static readonly Vector4 ColWinBg = new(0.094f, 0.082f, 0.114f, 0.96f);
@@ -118,7 +119,7 @@ public sealed partial class Plugin
         }
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.2###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.3###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             return;
@@ -221,7 +222,7 @@ public sealed partial class Plugin
         ImGui.PopStyleVar();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("切换为精简悬浮窗（不中断当前挂机）");
 
-        ImGui.TextColored(ColTextMuted, "v1.0.0.2 · API 15");
+        ImGui.TextColored(ColTextMuted, "v1.0.0.3 · API 15");
         ImGui.Spacing();
 
         // Sidebar Live Status Badge
@@ -391,16 +392,16 @@ public sealed partial class Plugin
             ImGui.SameLine(0f, 10f);
 
             // Precheck status button
-            var checkBg = dependenciesOk == true ? (dependenciesHasWarning ? ColAmberBg : ColGreenBg) : dependenciesOk == false ? ColRedBg : ColFrameBg;
-            var checkBorder = dependenciesOk == true ? (dependenciesHasWarning ? ColAmberBorder : ColGreenBorder) : dependenciesOk == false ? ColRedBorder : ColBorder;
-            var checkText = dependenciesOk == true ? (dependenciesHasWarning ? ColAmber : ColGreenText) : dependenciesOk == false ? ColAccentHover : ColTextSoft;
-            var checkLabel = dependenciesOk == true ? (dependenciesHasWarning ? "前置通过·提示" : "前置检查通过") : dependenciesOk == false ? "前置有缺失" : "检查前置";
+            var checkBg = dependenciesOk == true ? (dependenciesHaveWarning ? ColAmberBg : ColGreenBg) : dependenciesOk == false ? ColRedBg : ColFrameBg;
+            var checkBorder = dependenciesOk == true ? (dependenciesHaveWarning ? ColAmberBorder : ColGreenBorder) : dependenciesOk == false ? ColRedBorder : ColBorder;
+            var checkText = dependenciesOk == true ? (dependenciesHaveWarning ? ColAmber : ColGreenText) : dependenciesOk == false ? ColAccentHover : ColTextSoft;
+            var checkLabel = dependenciesOk == true ? (dependenciesHaveWarning ? "前置通过，有警告" : "前置检查通过") : dependenciesOk == false ? "前置有缺失" : "检查前置";
 
             ImGui.PushStyleColor(ImGuiCol.Button, checkBg);
             ImGui.PushStyleColor(ImGuiCol.ButtonHovered, ColFrameHover);
             ImGui.PushStyleColor(ImGuiCol.Border, checkBorder);
             ImGui.PushStyleColor(ImGuiCol.Text, checkText);
-            if (ImGui.Button(checkLabel + "##TopCheck", new Vector2(110f, 28f)))
+            if (ImGui.Button(checkLabel + "##TopCheck", new Vector2(104f, 28f)))
                 requests.Enqueue(("check", null));
             ImGui.PopStyleColor(4);
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(dependencies);
@@ -564,7 +565,7 @@ public sealed partial class Plugin
             ImGui.Separator();
             ImGui.Spacing();
             ImGui.TextColored(ColTextMuted, "前置状态");
-            TextColoredWrapped(dependenciesOk == true ? (dependenciesHasWarning ? ColAmber : ColGreenText) : dependenciesOk == false ? ColAccentHover : ColTextSoft, dependencies);
+            TextColoredWrapped(dependenciesOk == true ? (dependenciesHaveWarning ? ColAmber : ColGreenText) : dependenciesOk == false ? ColAccentHover : ColTextSoft, dependencies);
         }
         EndCard();
 
@@ -631,18 +632,16 @@ public sealed partial class Plugin
                 ImGui.SameLine();
                 ImGui.TextWrapped(engine.Detail);
 
-                var subLine = engine.WaitingGearRestore
-                    ? engine.GearRestoreDetail
-                    : engine.State is Phase.Entering or Phase.Recovering or Phase.TravelingToCity or Phase.TravelingToVillage
-                        ? engine.EntryDetail
-                        : engine.State == Phase.Reviving
-                            ? engine.RecoveryDetail
-                            : engine.State == Phase.BocchiTreasure
-                                ? engine.BocchiDetail
-                                : config.Controller == TreasureController.Dynamic
-                                    ? engine.TreasureDetail
-                                    : engine.CycleDetail;
-                TextColoredWrapped(engine.WaitingGearRestore ? ColAmber : ColTextSoft, subLine);
+                var subLine = engine.State is Phase.Entering or Phase.Recovering or Phase.TravelingToCity or Phase.TravelingToVillage
+                    ? engine.EntryDetail
+                    : engine.State == Phase.Reviving
+                        ? engine.RecoveryDetail
+                        : engine.State == Phase.BocchiTreasure
+                            ? engine.BocchiDetail
+                            : config.Controller == TreasureController.Dynamic
+                                ? engine.TreasureDetail
+                                : engine.CycleDetail;
+                TextColoredWrapped(ColTextSoft, subLine);
 
                 ImGui.Spacing();
                 ImGui.Separator();
@@ -753,6 +752,8 @@ public sealed partial class Plugin
                     ImGui.SetNextItemWidth(halfW);
                     if (ImGui.InputInt("##NCombat", ref nCombat, 0, 0)) { nCombat = Math.Clamp(nCombat, 0, 100); changed = true; }
                     ImGui.EndGroup();
+                    if (engine.Active && engine.NinjaDisabledForRun)
+                        TextColoredWrapped(ColAmber, "本次运行已临时禁用自动切忍者。");
 
                     ImGui.BeginGroup();
                     ImGui.TextColored(ColTextMuted, "准备隐遁距离 (米)");
@@ -765,15 +766,6 @@ public sealed partial class Plugin
                     ImGui.SetNextItemWidth(halfW);
                     if (ImGui.InputInt("##NFar", ref nFar, 0, 0)) { changed = true; }
                     ImGui.EndGroup();
-                    if (nCombat == 0)
-                    {
-                        ImGui.Spacing();
-                        TextColoredWrapped(ColAmber, "未指定恢复套装，将自动记录切换忍者前的套装。建议手动指定常用战斗套装，以提高死亡复活后的恢复可靠性。");
-                    }
-                    if (engine.Active && engine.RuntimeNinjaDisabled)
-                    {
-                        TextColoredWrapped(ColAmber, "本次运行已临时禁用自动切忍者，继续使用常规避怪（未修改已保存配置）。");
-                    }
                 }
             }
             else
@@ -1147,7 +1139,7 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Border, engine.Active ? stBorder : ColBorder);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
 
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.2###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.3###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -1175,7 +1167,7 @@ public sealed partial class Plugin
             }
             else
             {
-                ImGui.TextColored(ColTextMuted, "v1.0.0.2");
+                ImGui.TextColored(ColTextMuted, "v1.0.0.3");
             }
 
             ImGui.SameLine(14f + width - 44f);
@@ -1197,8 +1189,8 @@ public sealed partial class Plugin
                     ? $"南北轮换 · 优先{islandShort}"
                     : $"固定{islandShort}循环";
                 ImGui.TextColored(ColTextSoft, modeLabel);
-                var badgeText = dependenciesOk == true ? (dependenciesHasWarning ? "前置 ⚠" : "前置 ✓") : dependenciesOk == false ? "前置缺失" : "待检查";
-                var badgeCol = dependenciesOk == true ? (dependenciesHasWarning ? ColAmber : ColGreenText) : dependenciesOk == false ? ColAccentHover : ColTextMuted;
+                var badgeText = dependenciesOk == true ? (dependenciesHaveWarning ? "前置 ⚠" : "前置 ✓") : dependenciesOk == false ? "前置缺失" : "待检查";
+                var badgeCol = dependenciesOk == true ? (dependenciesHaveWarning ? ColAmber : ColGreenText) : dependenciesOk == false ? ColAccentHover : ColTextMuted;
                 var bW = ImGui.CalcTextSize(badgeText).X;
                 ImGui.SameLine(14f + width - bW);
                 ImGui.TextColored(badgeCol, badgeText);
@@ -1460,10 +1452,7 @@ public sealed partial class Plugin
         }
     }
 
-    private (Vector4 Color, Vector4 Bg, Vector4 Border, string Label) GetStatusVisual() =>
-        engine.Active && engine.WaitingGearRestore
-            ? (ColAmber, ColAmberBg, ColAmberBorder, "等待恢复战斗套装")
-            : engine.State switch
+    private (Vector4 Color, Vector4 Bg, Vector4 Border, string Label) GetStatusVisual() => engine.State switch
     {
         Phase.Idle or Phase.Completed => (ColTextMuted, ColCardInner, ColBorder, AutomationEngine.Label(engine.State)),
         Phase.Faulted => (ColAccentHover, ColRedBg, ColRedBorder, AutomationEngine.Label(engine.State)),
