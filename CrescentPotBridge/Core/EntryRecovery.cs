@@ -427,6 +427,7 @@ public sealed partial class AutomationEngine
 
     private void CancelOwnedTravel()
     {
+        ClearIslandCrystalWait("结束当前阶段或停止");
         if (!ownsTravel) return;
         ownsTravel = false;
         host.CancelTravel();

@@ -80,7 +80,8 @@ public sealed partial class AutomationEngine
     private void TickDynamicProbe(double now)
     {
         if(!DynamicReady(now) || now<nextAction)return;
-        if(SouthRun && (host.TravelBusy || !game.Mounted && !host.SouthReady))return;
+        if(!SafeReadTravelState().IsIdle)return;
+        if(SouthRun && !game.Mounted && !host.SouthReady)return;
         if(NorthRun && !host.NorthReady && !game.Mounted && (N.ReturnToCamp || N.UseNinja))return;
         if(Avoiding && !ClearAt(game.Position,now))
         {
@@ -199,6 +200,7 @@ public sealed partial class AutomationEngine
     {
         if(SouthRun && southLeg!=SouthLeg.None){TickSouthLeg(now);return;}
         if(NorthRun && leg!=NorthLeg.None){TickNorthLeg(now);return;}
+        if(!SafeReadTravelState().IsIdle)return;
         if(!DynamicReady(now,moving:true))return;
         if(CandidateSearch.Near(game.Position,destination) && (!Avoiding || ClearAt(game.Position,now)))
         {
@@ -302,7 +304,7 @@ public sealed partial class AutomationEngine
         }
         // Stop any remaining owned movement before querying the next waypoint.
         if(host.NavigationBusy){StopResidualNavigation(now);return;}
-        if(now<recoveryNextAt || host.TravelBusy || !host.NavigationReady(navigator) && !DualNav)return;
+        if(now<recoveryNextAt || !SafeReadTravelState().IsIdle || !host.NavigationReady(navigator) && !DualNav)return;
         var target=dynamicSearch!.Select(game.Position);
         if(target==null){recoveryNextAt=now+120;return;}
         if(!game.InCombat && !PrepareMovementMount(now,Vector3.Distance(game.Position,target.Value)))return;
@@ -342,6 +344,7 @@ public sealed partial class AutomationEngine
         if(obj is {Opened:true})
         { treasureId=0;nextAction=now+1;return; }
         if(obj==null) { nextAction=now+1;return; }
+        if(!SafeReadTravelState().IsIdle)return;
         if(Vector3.Distance(obj.Position,game.Position)>3 || Avoiding && !ClearAt(game.Position,now))
         {
             if(PlannedTreasure)

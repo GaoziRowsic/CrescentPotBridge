@@ -131,6 +131,7 @@ public sealed partial class AutomationEngine
     // false means this approach is temporarily blocked, not that the point is wrong.
     private bool GuardedMove(double now,Vector3 target,bool opening=false,bool precise=false)
     {
+        if(!SafeReadTravelState().IsIdle)return true;
         if(now<inspectAt)return true;
         inspectAt=now+.25;
         if(!Scan(now))
@@ -201,6 +202,7 @@ public sealed partial class AutomationEngine
             }
             if(!executing)
             {
+                if(!SafeReadTravelState().IsIdle)return true;
                 if(host.VnavBusy || host.ActivePlan!=0 || host.PlanEpoch!=planEpoch)
                 {ReleaseLeg();return true;}
                 bool accepted;

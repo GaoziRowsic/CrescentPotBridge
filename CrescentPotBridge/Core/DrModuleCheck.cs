@@ -19,7 +19,6 @@ public static class DrModuleCheck
 {
     private static readonly IReadOnlyDictionary<string, string> ModuleIds = new Dictionary<string, string>
     {
-        ["OccultCrescentHelper"] = "m_2776b38a",
         ["LeaveDutyCommand"] = "m_9847479d",
         ["FieldEntryCommand"] = "m_23f455a4",
         ["AutoCommenceDuty"] = "m_6f178894",
@@ -28,7 +27,7 @@ public static class DrModuleCheck
 
     public static IReadOnlyList<string> RequiredModules(RunOptions options, bool entry)
     {
-        var modules = new List<string> { "OccultCrescentHelper", "LeaveDutyCommand" };
+        var modules = new List<string> { "LeaveDutyCommand" };
         if (entry)
         {
             modules.Add("FieldEntryCommand");
@@ -85,7 +84,6 @@ public static class DrModuleCheck
     {
         if (string.IsNullOrWhiteSpace(command)) return null;
         var trimmed = command.Trim();
-        if (trimmed.StartsWith("/pdr ptp", StringComparison.OrdinalIgnoreCase)) return "OccultCrescentHelper";
         if (trimmed.StartsWith("/pdr leaveduty", StringComparison.OrdinalIgnoreCase)) return "LeaveDutyCommand";
         if (trimmed.StartsWith("/pdrfe", StringComparison.OrdinalIgnoreCase)) return "FieldEntryCommand";
         return null;
@@ -97,5 +95,34 @@ public static class DrModuleCheck
         var trimmed = command.Trim();
         var space = trimmed.IndexOf(' ');
         return space > 0 ? trimmed[..space] : trimmed;
+    }
+}
+
+public readonly record struct LifestreamCapabilities(
+    bool PluginLoaded, bool HasIsBusy, bool HasCityTeleport, bool HasVillageAethernet);
+
+public static class LifestreamCheck
+{
+    public static TravelObservation WithoutBusyIpc(bool loaded) => loaded
+        ? new(TravelState.Unknown, Detail: "Lifestream 已加载但 IsBusy 不可用")
+        : new(TravelState.Idle);
+
+    public static bool Validate(LifestreamCapabilities caps, bool needsCityTravel, out string summary, out string error)
+    {
+        summary = "岛内使用游戏原生魔路。";
+        error = "";
+        if (!needsCityTravel) return true;
+        if (!caps.PluginLoaded)
+        {
+            error = "前往图莱尤拉和幻境村需要 Lifestream。请启用插件，或在幻境村或岛内启动。";
+            return false;
+        }
+        var missing = new List<string>();
+        if (!caps.HasIsBusy) missing.Add("Lifestream.IsBusy");
+        if (!caps.HasCityTeleport) missing.Add("Lifestream.Teleport");
+        if (!caps.HasVillageAethernet) missing.Add("Lifestream.AethernetTeleportById");
+        if (missing.Count == 0) return true;
+        error = $"副本外旅行缺少接口 {string.Join("、", missing)}，请检查 Lifestream。";
+        return false;
     }
 }

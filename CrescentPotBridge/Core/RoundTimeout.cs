@@ -12,8 +12,8 @@ public sealed partial class AutomationEngine
             State is not (Phase.Settling or Phase.BocchiTreasure or Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or
                 Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening or Phase.RouteStep or Phase.ManualDanger or Phase.Moving or Phase.Teleporting))return false;
         var previous=State;
-        StopOwnNavigation();StopBattle();RunId++;ProbeId++;
-        recoveryMoving=false;dynamicSearch=null;blockedApproaches.Clear();route=null;
+        StopOwnNavigation();CancelOwnedTravel();StopBattle();RunId++;ProbeId++;
+        recoveryMoving=false;dynamicSearch=null;blockedApproaches.Clear();route=null;southLeg=SouthLeg.None;
         TreasureRoundsAbandoned++;treasureRoundAt=-1;
         host.Notify($"整轮寻宝达到{options.TreasureRoundSeconds:0}秒上限，放弃第{TreasureRoundsAbandoned}轮；阶段={previous}，位置={game.Position}，仍有财宝状态={game.HasTreasureStatus}；不计成功。",true);
         residualNavigationStopAt=now;stableSince=-1;nextAction=now;
@@ -23,8 +23,20 @@ public sealed partial class AutomationEngine
     private void TickAbandonTreasure(double now)
     {
         if(now<nextAction)return;
+        var travel = SafeReadTravelState();
+        if (!travel.IsIdle)
+        {
+            stableSince = -1;
+            Detail = $"本轮已超时，等待旅行空闲后退岛。当前{DescribeTravelState(travel)}";
+            if (now >= recoveryNoticeAt)
+            {
+                host.Notify(Detail);
+                recoveryNoticeAt = now + 30;
+            }
+            return;
+        }
         StopResidualNavigation(now);
-        if(game.InCombat || game.Casting || host.NavigationBusy || host.TravelBusy ||
+        if(game.InCombat || game.Casting || host.NavigationBusy ||
             !host.CheckCombatOwnership(out _) || waitingBattleStop && !host.BattleStopConfirmed)
         {stableSince=-1;return;}
         if(stableSince<0)stableSince=now;

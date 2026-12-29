@@ -24,25 +24,11 @@ public sealed partial class AutomationEngine
     public string RecoveryDetail { get; private set; } = "尚无自动恢复记录。";
     private double islandArrivalAt,potTeleportLastRequest=-100,potTeleportReadySince=-1;
     private int potTeleportAttempts;
-    private bool campIpcTried;
-    private bool DispatchCrystal(string name,ref bool attempted)
+    private bool DispatchCrystal(string name)
     {
-        if(!attempted && game.Territory==NorthIsland && !game.Mounted &&
-           NorthRoute.At(game.Position,NorthRoute.Camp,4.5f,4))
-        {
-            var place=name switch {"沉没圣堂前"=>5572u,"浮游遗迹"=>5573u,"腐坏的街道前"=>5574u,_=>0u};
-            if(place!=0)
-            {
-                attempted=true;
-                if(host.TryCampCrystal(place))
-                {
-                    host.Notify($"北岛营地由 Lifestream 受理{name}，等待实际落点。");
-                    return true;
-                }
-                if(host.TravelBusy || host.NavigationBusy)return false;
-            }
-        }
-        return host.SendCommand("/pdr ptp "+name);
+        var accepted = TryDispatchIslandCrystal(name, out var provider, out var diag);
+        host.Notify($"北岛营地由 {provider} 受理{name}={accepted}，等待实际落点" + (diag.Length > 0 ? $"；{diag}" : "。"));
+        return accepted;
     }
     private bool recoveringExit;
     private uint suppressedApproachFate;
@@ -91,8 +77,9 @@ public sealed partial class AutomationEngine
     private void TickRecovery(double now)
     {
         if(entryRecoveryActive) { TickEntryRecovery(now); return; }
-        if(!game.HasTreasureStatus && !game.Zoning)StopResidualNavigation(now);
-        if(game.HasTreasureStatus || game.InCombat || game.Casting || host.NavigationBusy || host.TravelBusy ||
+        var travel = SafeReadTravelState();
+        if(travel.IsIdle && !game.HasTreasureStatus && !game.Zoning)StopResidualNavigation(now);
+        if(game.HasTreasureStatus || game.InCombat || game.Casting || host.NavigationBusy || !travel.IsIdle ||
             !host.CheckCombatOwnership(out _) || waitingBattleStop && !host.BattleStopConfirmed ||
             game.Territory==TargetIsland && !host.CanIslandTeleport(out _))
         {
@@ -143,27 +130,10 @@ public sealed partial class AutomationEngine
         RecoveryDetail="恢复重进额度已用尽，继续留岛观察下一罐；不重置预算、不反复追赶本次失败事件，插件保持运行。";
         AcceptIsland(now,RecoveryDetail);
     }
-    private void TickPotTeleport(double now)
-    {
-        if(currentIsland==EntryIsland.North) { TickNorthPotTravel(now);return; }
-        if(game.InCombat || game.Casting || game.HasTreasureStatus) { potTeleportReadySince=-1;return; }
-        if(Vector3.Distance(game.Position,PotZones.Aetherytes[teleport])<=35 || Vector3.Distance(game.Position,Zone.Center(Side))<=8)
-        { Change(Phase.WaitingFate,now,"已通过实际坐标确认传送抵达。");return; }
-        if(host.NavigationBusy || host.TravelBusy || !host.CheckCombatOwnership(out _))
-        { potTeleportReadySince=-1;return; }
-        if(!host.CanIslandTeleport(out var reason))
-        { potTeleportReadySince=-1;Detail="等待岛内传送条件："+reason;return; }
-        if(potTeleportReadySince<0)potTeleportReadySince=now;
-        if(now-islandArrivalAt<6 || now-potTeleportReadySince<2 || now-potTeleportLastRequest<15)return;
-        if(potTeleportAttempts>=3)
-        { forcedVisitRecovery=true;Fault(now,"岛内传送3次请求后仍未实际抵达，等待恢复重进。");return; }
-        potTeleportAttempts++;potTeleportLastRequest=now;
-        var sent=DispatchCrystal(teleport,ref campIpcTried);
-        host.Notify($"岛内传送请求{potTeleportAttempts}/3：{teleport}，派发={sent}；至少15秒后才考虑重试，实际位置确认前不视为完成。");
-    }
+    private void TickPotTeleport(double now) => TickCampPotTravel(now);
     private void TickUnplannedReturn(double now)
     {
-        if(game.Zoning || !game.Ready){stableSince=-1;return;}
+        if(game.Zoning || !game.Ready || !SafeReadTravelState().IsIdle){stableSince=-1;return;}
         if(!game.HasTreasureStatus)StopResidualNavigation(now);
         if(game.Territory!=Village)
         { Fault(now,"离岛恢复期间区域变化，请确认位置。");return; }
@@ -186,7 +156,7 @@ public sealed partial class AutomationEngine
         escaping=false;hidden=false;breadcrumbs.Clear();scanAt=0;
         ResetGearRetry(afterDeath:true);
         phaseBeforeDeath=State;deathAt=now;reviveNextAttempt=now+5;currentDeathRequests=0;
-        StopOwnNavigation();StopBattle();RunId++;ProbeId++;
+        StopOwnNavigation();CancelOwnedTravel();StopBattle();RunId++;ProbeId++;
         RecoveryDetail="角色死亡，已停止本助手导航和战斗；等待返回营地，复活前不退岛。";
         Change(Phase.Reviving,now,RecoveryDetail);
     }

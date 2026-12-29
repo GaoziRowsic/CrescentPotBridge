@@ -28,4 +28,6 @@ public sealed partial class Plugin
 
     public bool ConfirmNorthTravelReturn()=>Client.TerritoryType==AutomationEngine.NorthIsland && ConfirmCampCore(false);
     public bool ConfirmCurrencyReturn(EntryIsland island)=>Client.TerritoryType==(island==EntryIsland.North?AutomationEngine.NorthIsland:AutomationEngine.Island) && ConfirmCampCore(false);
+    public bool RequestIslandTravelReturn(EntryIsland island,out string reason)=>RequestCurrencyReturn(island,out reason);
+    public bool ConfirmIslandTravelReturn(EntryIsland island)=>ConfirmCurrencyReturn(island);
 }

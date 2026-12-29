@@ -28,19 +28,4 @@ public sealed partial class Plugin
         }
         catch(Exception ex){return new(null,"Bocchi 众包不可读，"+ex.GetBaseException().GetType().Name);}
     }
-
-    public bool TryCampCrystal(uint placeId)
-    {
-        if(Client.TerritoryType!=AutomationEngine.NorthIsland || placeId is not (5572 or 5573 or 5574) ||
-            !NorthReady || TravelBusy || NavigationBusy || Objects.LocalPlayer is not {} p ||
-            !NorthRoute.At(p.Position,NorthRoute.Camp,4.5f,4))return false;
-        try
-        {
-            var ipc=Pi.GetIpcSubscriber<uint,bool>("Lifestream.AethernetTeleportByPlaceNameId");
-            var sent=ipc.HasFunction && ipc.InvokeFunc(placeId);
-            WriteLog("TRAVEL",$"北岛营地 Lifestream.PlaceNameId={placeId}，受理={sent}，当前位置={p.Position}");
-            return sent;
-        }
-        catch(Exception ex){WriteLog("TRAVEL","北岛营地传送接口不可用，"+ex.GetType().Name);return false;}
-    }
 }

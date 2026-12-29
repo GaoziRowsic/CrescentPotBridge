@@ -95,12 +95,22 @@ public static class Routes
 
 public enum DrTaskState { Unknown, Idle, Busy }
 public readonly record struct DrTaskObservation(DrTaskState State, string Detail);
+public enum TravelState { Idle, Busy, Unknown }
+public readonly record struct TravelObservation(
+    TravelState State,
+    string Detail = "")
+{
+    public bool IsIdle => State == TravelState.Idle;
+    public bool IsBusy => State == TravelState.Busy;
+    public bool IsUnknown => State == TravelState.Unknown;
+}
 
 public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurchaseHost
 {
     bool CheckDependencies(RunOptions options, bool entry, bool needsCityTravel, out string error);
     bool PrepareStartup(out bool waitForBocchiStop, out string error);
     bool TravelBusy { get; }
+    TravelObservation ReadTravelState() => new(TravelBusy ? TravelState.Busy : TravelState.Idle);
     DrTaskObservation ReadDrEntryTask() => new(DrTaskState.Unknown, "未接入 DR 任务状态检查");
     bool DrEntryAborted => false;
     string DrEntryDetail => "";
@@ -131,9 +141,18 @@ public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurc
     bool BattleStopConfirmed { get; }
     LinkerSnapshot ReadLinker();
     CrowdSample ReadCrowd(IslandIdentity island,long unix)=>CrowdSample.Missing;
-    bool TryCampCrystal(uint placeId)=>false;
+    bool NearIslandCrystal(uint territory, Vector3 position);
+    bool TryIslandCrystal(uint aetheryteId, out string diagnostic);
+    void CancelIslandCrystal(string reason);
+    string ReadIslandCrystalDiagnostic()=>"";
     bool RequestNorthTravelReturn(out string reason) { reason="北岛亚返回接口未接入"; return false; }
     bool ConfirmNorthTravelReturn()=>false;
+    bool RequestIslandTravelReturn(EntryIsland island,out string reason)
+    {
+        if(island==EntryIsland.North)return RequestNorthTravelReturn(out reason);
+        reason="南岛亚返回接口未接入";return false;
+    }
+    bool ConfirmIslandTravelReturn(EntryIsland island)=>island==EntryIsland.North && ConfirmNorthTravelReturn();
     int CountOtherPlayers(Vector3 origin, float radius);
     void ShowDanger(IReadOnlyList<Point> points);
     void RestoreMarkers();

@@ -198,7 +198,7 @@ Test("reroll returns to crystal and switches to reroll route pool", () =>
 {
     var rig = Rig.ReadyForHint(); rig.Hint(new(HintKind.Found)); rig.Until(Phase.AfterOpening);
     rig.Until(Phase.AwaitingHint);
-    Check(rig.Host.Commands.Contains("/pdr ptp 水晶洞窟"),"reroll teleport missing");
+    Check(rig.Host.IslandCrystalTargets.Contains("水晶洞窟") && !rig.Host.Commands.Any(c=>c.StartsWith("/pdr ptp")),"reroll teleport missing");
     rig.Hint(new(HintKind.Direction,Direction.South));
     Check(rig.Engine.RouteName == "续罐-正南","reroll route pool wrong");
 });
@@ -341,7 +341,7 @@ Test("preposition waits until the configured departure threshold", () =>
     rig.Host.Linker=new(true,"A",[new(1976,0,-1,false),new(1977,Rig.Unix-1200,Rig.Unix-1100,false)],"");
     rig.Start(); rig.Until(Phase.Choosing); rig.Step();
     rig.Step(299-rig.Time);
-    Check(rig.Engine.State==Phase.Choosing && !rig.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"departed before the threshold");
+    Check(rig.Engine.State==Phase.Choosing && rig.Host.IslandCrystalCalls==0 && !rig.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"departed before the threshold");
     rig.Step(2);
     Check(rig.Engine.State==Phase.Teleporting && rig.Engine.Side==PotSide.North,"did not depart once inside the threshold");
 });
@@ -355,7 +355,7 @@ Test("Linker tracker hash refresh resamples instead of faulting or using the old
     Check(rig.Engine.State==Phase.Choosing,"tracker refresh faulted or moved on its first sample");
     rig.Step(2);
     Check(rig.Engine.State==Phase.Teleporting && rig.Engine.Side==PotSide.South,"stable refreshed data was not used");
-    Check(!rig.Host.Commands.Contains("/pdr ptp 古树湿原"),"used the old north prediction");
+    Check(!rig.Host.IslandCrystalTargets.Contains("古树湿原") && !rig.Host.Commands.Contains("/pdr ptp 古树湿原"),"used the old north prediction");
 });
 Test("continuous tracker changes including a missing key cannot dispatch stale travel", () =>
 {
@@ -394,7 +394,7 @@ Test("village north selection enters north and hands the northern fate to Bocchi
     rig.Start(new(EntryIsland:EntryIsland.North));rig.Until(Phase.Fighting);
     Check(rig.Host.Commands.Count(c=>c=="/pdrfe ocn")==1 && !rig.Host.Commands.Contains("/pdrfe ocs"),"selected wrong duty");
     Check(rig.Host.Game.Territory==1346 && rig.Host.ItemUses==0 && rig.Host.ObservedFate==2072,"north arrival used wrong fate or assistant treasure logic");
-    Check(rig.Host.Commands.Contains("/pdr ptp 沉没圣堂前") && rig.Host.Commands.Contains("/bocchiillegal on"),"north transit or handoff missing");
+    Check(rig.Host.IslandCrystalTargets.Contains("沉没圣堂前") && rig.Host.Commands.Contains("/bocchiillegal on"),"north transit or handoff missing");
     Check(Vector3.Distance(rig.Host.Game.Position,PotZones.North.Center(PotSide.North))<3.5 && rig.Engine.RoundsCompleted==0,"wrong north center or completion");
 });
 Test("world north selection travels through city and village then enters north", () =>
@@ -407,7 +407,7 @@ Test("already in selected north duty never re-enters or runs south routes", () =
 {
     var rig=new Rig();rig.Host.Game=rig.Host.Game with {Territory=1346,InDuty=true,ActiveFates=[2072],Position=PotZones.North.NorthCenter};
     rig.Start(new(EntryIsland:EntryIsland.North));rig.Until(Phase.Fighting);
-    Check(rig.Host.Travels.Count==0 && !rig.Host.Commands.Any(c=>c.StartsWith("/pdrfe") || c.StartsWith("/pdr ptp")),"north duty incorrectly restarted travel");
+    Check(rig.Host.Travels.Count==0 && rig.Host.IslandCrystalCalls==0 && !rig.Host.Commands.Any(c=>c.StartsWith("/pdrfe") || c.StartsWith("/pdr ptp")),"north duty incorrectly restarted travel");
     Check(rig.Host.Moves.Count==0 && rig.Host.ItemUses==0,"south route ran in north duty");
 });
 Test("selecting the other island while in a duty rejects before takeover", () =>
@@ -503,7 +503,7 @@ Test("already at pot center skips unnecessary DR teleport before delegation", ()
 {
     var rig=new Rig();rig.Host.Game=rig.Host.Game with {Position=Routes.Center(PotSide.South)};
     rig.Start(new(Controller:TreasureController.Bocchi));rig.Until(Phase.Fighting);
-    Check(!rig.Host.Commands.Any(c=>c.StartsWith("/pdr ptp")),"teleported away from the actual event center");
+    Check(rig.Host.IslandCrystalCalls==0 && !rig.Host.Commands.Any(c=>c.StartsWith("/pdr ptp")),"teleported away from the actual event center");
 });
 Test("Bocchi and legacy settings enforce distinct treasure ownership", () =>
 {
@@ -562,7 +562,7 @@ Test("north prepositions before the event and does not enable Bocchi early", () 
     var rig=new Rig();rig.Host.Game=rig.Host.Game with {Territory=1346,ActiveFates=[],Position=new(881,258,882)};
     rig.Host.Linker=new(true,"A",[new(2072,0,-1,false),new(2073,Rig.Unix-1600,Rig.Unix-1500,false)],"");
     rig.Start(new(EntryIsland:EntryIsland.North));rig.Until(Phase.Moving);rig.Until(Phase.WaitingFate);rig.Step();
-    Check(rig.Host.Commands.Contains("/pdr ptp 沉没圣堂前") && !rig.Host.Commands.Contains("/bocchiillegal on"),"north preposition triggered early battle or wrong crystal");
+    Check(rig.Host.IslandCrystalTargets.Contains("沉没圣堂前") && !rig.Host.Commands.Contains("/bocchiillegal on"),"north preposition triggered early battle or wrong crystal");
     Check(Vector3.Distance(rig.Host.Game.Position,PotZones.North.NorthCenter)<3.5,"arrived at southern coordinates");
     rig.Host.Game=rig.Host.Game with {ActiveFates=[2072]};rig.Until(Phase.Fighting);
     Check(rig.Host.ObservedFate==2072,"wrong north handoff fate");
@@ -573,8 +573,8 @@ Test("native north fate overrides the opposite predicted side and ignores south 
     rig.Host.Linker=new(true,"A",[new(2072,0,-1,false),new(2073,Rig.Unix-1600,Rig.Unix-1500,false)],"");
     rig.Start(new(EntryIsland:EntryIsland.North));rig.Until(Phase.WaitingFate);
     rig.Host.Game=rig.Host.Game with {ActiveFates=[1976,2073]};rig.Step();rig.Until(Phase.Fighting);
-    Check(rig.Engine.Side==PotSide.South && rig.Host.ObservedFate==2073 && rig.Host.Commands.Contains("/pdr ptp 浮游遗迹"),"did not reroute to actual northern-island event");
-    Check(!rig.Host.Commands.Contains("/pdr ptp 石塔水沼"),"used south island transit");
+    Check(rig.Engine.Side==PotSide.South && rig.Host.ObservedFate==2073 && rig.Host.IslandCrystalTargets.Contains("浮游遗迹"),"did not reroute to actual northern-island event");
+    Check(!rig.Host.IslandCrystalTargets.Contains("石塔水沼") && !rig.Host.Commands.Contains("/pdr ptp 石塔水沼"),"used south island transit");
 });
 Test("northern legacy routes are rejected before any operation", () =>
 {
@@ -1844,21 +1844,22 @@ void ReviveSelf(Rig r,bool keepBuff=true)
 }
 Test("pot arrival waits for island readiness before dispatching any teleport request",()=>{
     var r=RecoveryApproach();r.Host.IslandTeleportReady=false;r.Step(30);
-    Check(r.Engine.Active && r.Engine.State==Phase.Teleporting && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"unready entry dispatched a teleport");
+    Check(r.Engine.Active && r.Engine.State==Phase.Teleporting && r.Host.IslandCrystalCalls==0 && r.Host.IslandTravelReturns==0,"unready entry dispatched a teleport");
     r.Host.IslandTeleportReady=true;r.Step();r.Step();
-    Check(!r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"one readiness sample dispatched");
-    r.Step();Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==1,"stable readiness did not dispatch");
+    Check(r.Host.IslandCrystalCalls==0 && r.Host.IslandTravelReturns==0,"one readiness sample dispatched");
+    r.Step();Check(r.Host.IslandTravelReturns==1 || r.Host.IslandCrystalCalls==1,"stable readiness did not dispatch");
 });
 Test("pot entry target FATE disappearing before a request returns to timer evaluation",()=>{
     var r=RecoveryApproach();r.Host.IslandTeleportReady=false;r.Host.Game=r.Host.Game with {ActiveFates=[]};
     r.Step();r.Step(3);Check(r.Engine.State==Phase.Teleporting,"unready transition was interrupted");
     r.Host.IslandTeleportReady=true;r.Step();
     Check(r.Engine.State==Phase.EvaluatingWait && r.Engine.Active && r.Engine.RoundsCompleted==0 &&
-        !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"missing event faulted or was counted as treasure");
+        r.Host.IslandCrystalCalls==0 && r.Host.IslandTravelReturns==0,"missing event faulted or was counted as treasure");
 });
 Test("pot FATE disappearing after a dispatched teleport is recovered after the request grace window",()=>{
     var r=RecoveryApproach();
-    for(var i=0;i<20 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp "));i++)r.Step();
+    for(var i=0;i<25 && r.Host.IslandCrystalCalls==0;i++)r.Step();
+    Check(r.Host.IslandCrystalCalls==1,"crystal dispatch did not occur");
     r.Host.Game=r.Host.Game with {ActiveFates=[]};r.Step();r.Step(3);
     Check(r.Engine.State==Phase.Teleporting,"in-flight request grace ignored");
     r.Step(5);Check(r.Engine.State==Phase.EvaluatingWait && r.Engine.Active,"missed FATE in teleport was not recovered");
@@ -1873,14 +1874,16 @@ Test("pot cast or zoning cannot be interrupted by missing-event recovery",()=>{
     Check(r.Engine.State==Phase.EvaluatingWait,"recovery did not resume after cast and loading");
 });
 Test("pot teleport retries are spaced and actual second arrival is accepted",()=>{
-    var r=RecoveryApproach();r.Step(10);r.Step(2);var first=r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "));
-    Check(first==1,"first request missing");r.Step(10);Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==1,"request retried too quickly");
+    var r=RecoveryApproach();
+    for(var i=0;i<25 && r.Host.IslandCrystalCalls==0;i++)r.Step();
+    var first=r.Host.IslandCrystalCalls;
+    Check(first==1,"first request missing");r.Step(10);Check(r.Host.IslandCrystalCalls==1,"request retried too quickly");
     r.Host.AutoPotTeleportArrival=true;r.Until(Phase.WaitingFate);
-    Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==2 && r.Engine.RecoveryCount==0,"second actual arrival was not accepted");
+    Check(r.Host.IslandCrystalCalls==2 && r.Engine.RecoveryCount==0,"second actual arrival was not accepted");
 });
 Test("three unconfirmed pot teleports record an error and reenter without stopping or counting a reward",()=>{
     var r=RecoveryApproach();r.Host.EntryFates=[];r.Until(Phase.Recovering);
-    Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==3 && r.Engine.Active && r.Engine.RecoveryCount==1,"transport failure was not recorded as recoverable");
+    Check(r.Host.IslandCrystalCalls==3 && r.Engine.Active && r.Engine.RecoveryCount==1,"transport failure was not recorded as recoverable");
     r.Until(Phase.EvaluatingWait);
     Check(r.Engine.ReentriesAttempted==1 && r.Engine.RoundsCompleted==0 && r.Host.Commands.Count(c=>c=="/pdr leaveduty")==1,"recovery reset budget or counted a pot");
 });
@@ -2149,7 +2152,7 @@ Test("new manual run resets observed revivals and return invocation counters",()
     {
         var r=FirstCycle(Cycle(island:island));r.Step(65);r.Step(120);
         Check(r.Engine.State==Phase.EvaluatingWait && r.Engine.Active && r.Host.Moves.Count==0 &&
-            !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"missing timer abandoned assessment or guessed a trip");
+            r.Host.IslandCrystalCalls==0 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"missing timer abandoned assessment or guessed a trip");
         NextTimer(r,Rig.Unix+1500);r.Step(2);
         Check(r.Engine.State==Phase.EvaluatingWait,"one late sample triggered departure");
         r.Step(2);Check(r.Engine.State==Phase.PreparingExit && r.Engine.ReentriesAttempted==1 &&
@@ -2607,6 +2610,7 @@ Test($"north reroll solves original point via camp {truth} backup={backup}",()=>
     var r=NorthSecond(backup:backup);var side=NorthRoute.Sector(truth);
     Check(r.Host.Camps==1 && r.Host.Game.Position==NorthRoute.Camp && r.Engine.CandidateCount==20,"missing camp");
     r.Host.Commands.Clear();
+    r.Host.IslandCrystalTargets.Clear();
     r.Hint(HintToward(truth,r.Host.Game.Position));
     Check(r.Engine.CandidateCount==northPool.Count(p=>NorthRoute.Sector(p)==side),"wrong region");
     if(side==Direction.West)
@@ -2617,7 +2621,7 @@ Test($"north reroll solves original point via camp {truth} backup={backup}",()=>
         Check(r.Engine.State==Phase.SearchingCandidates,"probed in air");r.Host.Jumping=false;
     }
     r.Until(Phase.AwaitingHint);
-    Check(r.Host.Commands.Count(c=>c=="/pdr ptp "+NorthRoute.Crystal(side))==1,"wrong crystal");
+    Check(r.Host.IslandCrystalTargets.Count(t=>t==NorthRoute.Crystal(side))==1 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp")),"wrong crystal");
     SolveSelf(r,truth);
     Check(Vector3.Distance(r.Host.Game.Position,truth)<9,"wrong arrival");
     r.Host.PotObject=new(101,r.Host.Game.Position,true,false,true);
@@ -2628,12 +2632,12 @@ Test("camp failure falls back at actual position after two requests",()=>{
     Check(r.Host.Camps==2 && r.Host.Game.Position!=NorthRoute.Camp && r.Engine.CandidateCount==20,"camp loop");
 });
 Test("crystal needs arrival and separates retries",()=>{
-    var r=NorthSecond();r.Host.AutoPotTeleportArrival=false;r.Host.Commands.Clear();
+    var r=NorthSecond();r.Host.AutoPotTeleportArrival=false;r.Host.Commands.Clear();r.Host.IslandCrystalTargets.Clear();r.Host.IslandCrystalCalls=0;
     r.Hint(new(HintKind.Direction,Direction.North,DistanceBand.VeryFar));
     for(int i=0;i<15;i++)r.Step();
-    Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==1 && r.Engine.State==Phase.SearchingCandidates,"fast retries");
+    Check(r.Host.IslandCrystalCalls==1 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")) && r.Engine.State==Phase.SearchingCandidates,"fast retries");
     r.Until(Phase.AwaitingHint);
-    Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==2 && r.Host.Game.Position==NorthRoute.Camp,"false arrival");
+    Check(r.Host.IslandCrystalCalls==2 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")) && r.Host.Game.Position==NorthRoute.Camp,"false arrival or unexpected DR fallback");
 });
 Test("reroll short approach keeps candidates on local contradiction",()=>{
     var r=NorthSecond(new(ReturnToCamp:false));
@@ -2820,18 +2824,20 @@ Test("old settings enable south relocation and backup without changing round tim
 foreach(var point in PotPoints.For(1252,PotSide.Reroll))
 Test($"south second chance via cave resolves {point}",()=>{
     var r=WithBackup(second:true);
+    r.Host.IslandCrystalTargets.Clear();
     Check(r.Host.Camps==1 && r.Host.Game.Position==Routes.Aetherytes[SouthRoute.Cave],"wrong origin");
     var first=HintToward(point,r.Host.Game.Position);
     var expected=SouthRoute.Crystal(first.Direction);
     SolveSelf(r,point);
-    Check(r.Host.Commands.Count(s=>s.StartsWith("/pdr ptp "))==(expected==null?1:2) &&
-        (expected==null || r.Host.Commands.Contains("/pdr ptp "+expected)) && r.Host.Camps==1,"route repeated");
+    Check(r.Host.IslandCrystalTargets.Count==(expected==null?0:1) &&
+        (expected==null || r.Host.IslandCrystalTargets.Contains(expected)) &&
+        !r.Host.Commands.Any(s=>s.StartsWith("/pdr ptp ")) && r.Host.Camps==1,"route repeated or used DR ptp");
     r.Host.PotObject=new(222,r.Host.Game.Position,true,false,true);SelfOpen(r);
     Check(r.Engine.CoffersOpened==2 && r.Host.BackupCalls==0,"did not open");
 });
 Test("south cave missing landing probes actual camp after bounded requests",()=>{
     var r=WithBackup(second:true,arrival:false);
-    Check(r.Host.Game.Position==Routes.Aetherytes[SouthRoute.Camp] && r.Host.Commands.Count(s=>s=="/pdr ptp 水晶洞窟")==2,"false landing");
+    Check(r.Host.Game.Position==Routes.Aetherytes[SouthRoute.Camp] && r.Host.IslandCrystalTargets.Count(s=>s=="水晶洞窟")==2 && !r.Host.Commands.Any(s=>s.StartsWith("/pdr ptp ")),"false landing");
     SolveSelf(r,PotPoints.For(1252,PotSide.Reroll)[0]);
     Check(r.Host.Camps==1,"returned again");
 });
@@ -2961,11 +2967,12 @@ Test($"backup handles Navex {reason}",()=>{
 });
 Test("south region arrival never uses the stale probe during combat or loss of status",()=>{
     var r=WithBackup(second:true);
+    var tpBefore=r.Host.IslandCrystalCalls;
     var point=PotPoints.For(1252,PotSide.Reroll).First(p=>HintToward(p,r.Host.Game.Position).Direction==Direction.NorthWest);
     r.Hint(HintToward(point,r.Host.Game.Position));var uses=r.Host.ItemUses;
     r.Host.Game=r.Host.Game with {InCombat=true};r.Step(3);
     r.Host.Game=r.Host.Game with {InCombat=false,HasTreasureStatus=false};r.Step();
-    Check(r.Host.Commands.Count(c=>c.StartsWith("/pdr ptp "))==1 && r.Host.ItemUses==uses,"action without status");
+    Check(r.Host.IslandCrystalCalls-tpBefore==0 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")) && r.Host.ItemUses==uses,"action without status");
 });
 Test("local native observation wins over disagreeing remote record",()=>{
     var r=new Rig();r.Host.Game=r.Host.Game with {ZoneServerId=3276800,ActiveFates=[1976],NativeStart=new(1976,Rig.Unix-100)};
@@ -3648,10 +3655,11 @@ Test("accepted north return without actual landing has bounded retries then reco
         r.Host.CampCrystalCalls==0 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),
         "return dispatch was mistaken for landing");
 });
-Test("north crystal fallback DR commands are only dispatched from camp",()=>{
-    var r=NorthCampTrip(PotZones.North.SouthCenter,crystal:false);r.Until(Phase.WaitingFate);
-    Check(r.Host.NorthTravelReturns==1 && r.Host.CampCrystalCalls==1 &&
-        r.Host.Commands.Contains("/pdr ptp 沉没圣堂前"),"missing local crystal fallback");
+Test("north crystal rejected by native menu never falls back to /pdr ptp and recovers cleanly",()=>{
+    var r=NorthCampTrip(PotZones.North.SouthCenter,crystal:false);
+    r.Until(Phase.Recovering);
+    Check(r.Host.NorthTravelReturns==1 && r.Host.CampCrystalCalls==3 && r.Engine.RecoveryCount==1 &&
+        !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp ")),"rejected native menu crystal fell back to /pdr ptp or failed to recover");
 });
 Test("north crystal accepted but no arrival retries three times and recovers",()=>{
     var r=NorthCampTrip(NorthRoute.Camp);r.Host.AutoPotTeleportArrival=false;
@@ -3898,23 +3906,23 @@ NativeCurrencyRegression.Run(Test,Check,()=>Shopping());
 Test("DR module check lists required modules by cycle mode and entry stage", () =>
 {
     var fixedEntry = DrModuleCheck.RequiredModules(new(), true);
-    Check(fixedEntry.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand", "FieldEntryCommand", "AutoCommenceDuty"]), "fixed entry modules mismatch");
+    Check(fixedEntry.SequenceEqual(["LeaveDutyCommand", "FieldEntryCommand", "AutoCommenceDuty"]), "fixed entry modules mismatch");
     var fixedHandoff = DrModuleCheck.RequiredModules(new(), false);
-    Check(fixedHandoff.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand"]), "fixed handoff modules mismatch");
+    Check(fixedHandoff.SequenceEqual(["LeaveDutyCommand"]), "fixed handoff modules mismatch");
     var dualEntry = DrModuleCheck.RequiredModules(Dual(), true);
-    Check(dualEntry.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand", "FieldEntryCommand", "AutoCommenceDuty", "AutoDisplayZoneServerID"]), "dual entry modules mismatch");
+    Check(dualEntry.SequenceEqual(["LeaveDutyCommand", "FieldEntryCommand", "AutoCommenceDuty", "AutoDisplayZoneServerID"]), "dual entry modules mismatch");
     var dualHandoff = DrModuleCheck.RequiredModules(Dual(), false);
-    Check(dualHandoff.SequenceEqual(["OccultCrescentHelper", "LeaveDutyCommand", "AutoDisplayZoneServerID"]), "dual handoff modules mismatch");
+    Check(dualHandoff.SequenceEqual(["LeaveDutyCommand", "AutoDisplayZoneServerID"]), "dual handoff modules mismatch");
 });
 Test("DR module probe distinguishes true, false, null, and IPC exception without throwing", () =>
 {
-    var enabled = DrModuleCheck.Probe("OccultCrescentHelper", _ => true);
+    var enabled = DrModuleCheck.Probe("LeaveDutyCommand", _ => true);
     Check(enabled.State == DrModuleState.Enabled && !enabled.IsWarning, "true should be Enabled");
-    var disabled = DrModuleCheck.Probe("OccultCrescentHelper", _ => false);
+    var disabled = DrModuleCheck.Probe("LeaveDutyCommand", _ => false);
     Check(disabled.State == DrModuleState.Disabled && disabled.IsWarning && disabled.ShortLabel.Contains("false"), "false should be Disabled warning");
-    var missing = DrModuleCheck.Probe("OccultCrescentHelper", _ => null);
+    var missing = DrModuleCheck.Probe("LeaveDutyCommand", _ => null);
     Check(missing.State == DrModuleState.Missing && missing.IsWarning && missing.ShortLabel.Contains("null"), "null should be Missing warning");
-    var errored = DrModuleCheck.Probe("OccultCrescentHelper", _ => throw new InvalidOperationException("ipc offline"));
+    var errored = DrModuleCheck.Probe("LeaveDutyCommand", _ => throw new InvalidOperationException("ipc offline"));
     Check(errored.State == DrModuleState.Error && errored.IsWarning && errored.Detail.Contains("InvalidOperationException"), "exception should be Error warning");
 });
 Test("DR module warning formatter returns empty when all enabled and lists all non-enabled modules", () =>
@@ -3923,34 +3931,42 @@ Test("DR module warning formatter returns empty when all enabled and lists all n
     Check(DrModuleCheck.FormatWarnings(allOk) == "", "enabled modules should not warn");
     var mixed = DrModuleCheck.ProbeAll(Dual(), true, m => m switch
     {
-        "m_2776b38a" or "OccultCrescentHelper" => null,
+        "m_9847479d" or "LeaveDutyCommand" => null,
         "m_b63e4d8c" => false,
         "m_23f455a4" => throw new TimeoutException("busy"),
         _ => true
     });
     var warning = DrModuleCheck.FormatWarnings(mixed);
-    Check(warning.Contains("已放行") && warning.Contains("OccultCrescentHelper=未查到(null") &&
+    Check(warning.Contains("已放行") && warning.Contains("LeaveDutyCommand=未查到(null") &&
           warning.Contains("AutoDisplayZoneServerID=未开启(false)") && warning.Contains("FieldEntryCommand=查询异常(TimeoutException"),
         "warning text missing expected module diagnostics: " + warning);
 });
-Test("DR command-to-module diagnostic mapping identifies ptp, leaveduty, and pdrfe", () =>
+Test("DR command-to-module diagnostic mapping excludes removed ptp and keeps leaveduty and pdrfe", () =>
 {
-    Check(DrModuleCheck.ModuleForCommand("/pdr ptp 古树湿原") == "OccultCrescentHelper", "ptp mapping wrong");
+    Check(DrModuleCheck.ModuleForCommand("/pdr ptp 古树湿原") == null, "removed ptp should not map to any DR module");
     Check(DrModuleCheck.ModuleForCommand("/pdr leaveduty") == "LeaveDutyCommand", "leaveduty mapping wrong");
     Check(DrModuleCheck.ModuleForCommand("/pdrfe ocn") == "FieldEntryCommand", "pdrfe mapping wrong");
     Check(DrModuleCheck.ModuleForCommand("/vnav moveto 1 2 3") == null, "unrelated command should map null");
-    Check(DrModuleCheck.BaseCommand("/pdr ptp 古树湿原") == "/pdr" && DrModuleCheck.BaseCommand("/pdrfe ocn") == "/pdrfe", "base command parse wrong");
+    Check(DrModuleCheck.BaseCommand("/pdr leaveduty") == "/pdr" && DrModuleCheck.BaseCommand("/pdrfe ocn") == "/pdrfe", "base command parse wrong");
 });
 Test("DR reads new IDs first, falls back only for null and keeps explicit false", () =>
 {
     var keys = new List<string>();
-    var enabledByLegacy = DrModuleCheck.Probe("OccultCrescentHelper", key =>
+    var enabledByLegacy = DrModuleCheck.Probe("FieldEntryCommand", key =>
     {
         keys.Add(key);
-        return key == "OccultCrescentHelper" ? true : null;
+        return key == "FieldEntryCommand" ? true : null;
     });
-    Check(keys.SequenceEqual(["m_2776b38a", "OccultCrescentHelper"]) && enabledByLegacy.State == DrModuleState.Enabled,
+    Check(keys.SequenceEqual(["m_23f455a4", "FieldEntryCommand"]) && enabledByLegacy.State == DrModuleState.Enabled,
         "legacy query did not follow a null result");
+    keys.Clear();
+    var removed = DrModuleCheck.Probe("OccultCrescentHelper", key =>
+    {
+        keys.Add(key);
+        return null;
+    });
+    Check(keys.SequenceEqual(["OccultCrescentHelper"]) && removed.State == DrModuleState.Missing,
+        "removed OccultCrescentHelper should no longer map to m_2776b38a");
     keys.Clear();
     var disabled = DrModuleCheck.Probe("LeaveDutyCommand", key =>
     {
@@ -3960,7 +3976,7 @@ Test("DR reads new IDs first, falls back only for null and keeps explicit false"
     Check(keys.SequenceEqual(["m_9847479d"]) && disabled.State == DrModuleState.Disabled && disabled.IsWarning,
         "explicit false was overridden by a legacy query");
 });
-Test("DR query order uses all five identifiers and warns when both names are unknown", () =>
+Test("DR query order uses all four active identifiers and warns when both names are unknown", () =>
 {
     var keys = new List<string>();
     var results = DrModuleCheck.ProbeAll(Dual(), true, key =>
@@ -3969,7 +3985,7 @@ Test("DR query order uses all five identifiers and warns when both names are unk
         return null;
     });
     Check(keys.SequenceEqual([
-        "m_2776b38a", "OccultCrescentHelper", "m_9847479d", "LeaveDutyCommand",
+        "m_9847479d", "LeaveDutyCommand",
         "m_23f455a4", "FieldEntryCommand", "m_6f178894", "AutoCommenceDuty",
         "m_b63e4d8c", "AutoDisplayZoneServerID"]) && results.All(r => r.State == DrModuleState.Missing && r.IsWarning),
         "module identifiers or unknown result changed");
@@ -4013,6 +4029,648 @@ Test("rejected restore requests back off and retry without stopping the run", ()
     for(var i=0;i<17;i++)r.Step();
     Check(r.Engine.Active && r.Host.Job.Job==22 && r.Engine.DeathsRecovered==1, "recovery did not resume after a successful retry");
 });
+Test("island crystal registry enforces strict territory and AetheryteId pairing", () =>
+{
+    Check(IslandCrystals.TryFindTarget(1252, "放浪神圣域遗迹", out var s1) && s1.AetheryteId == 4928, "4928 mismatch");
+    Check(IslandCrystals.TryFindTarget(1252, "水晶洞窟", out var s2) && s2.AetheryteId == 4929, "4929 mismatch");
+    Check(IslandCrystals.TryFindTarget(1252, "古树湿原", out var s3) && s3.AetheryteId == 4930, "4930 mismatch");
+    Check(IslandCrystals.TryFindTarget(1252, "石塔水沼", out var s4) && s4.AetheryteId == 4947, "4947 mismatch");
+    Check(IslandCrystals.TryFindTarget(1346, "沉没圣堂前", out var n1) && n1.AetheryteId == 5572, "5572 mismatch");
+    Check(IslandCrystals.TryFindTarget(1346, "浮游遗迹", out var n2) && n2.AetheryteId == 5573, "5573 mismatch");
+    Check(IslandCrystals.TryFindTarget(1346, "腐坏的街道前", out var n3) && n3.AetheryteId == 5574, "5574 mismatch");
+    // Cross-island rejections
+    Check(!IslandCrystals.TryFindTarget(1252, "沉没圣堂前", out _) && !IslandCrystals.TryFindTarget(1346, "水晶洞窟", out _), "cross-island name accepted");
+    Check(!IslandCrystals.TryFindByAetheryteId(1252, 5572, out _) && !IslandCrystals.TryFindByAetheryteId(1346, 4929, out _), "cross-island id accepted");
+    Check(IslandCrystals.SourceId(1252,2014664)==4927 && IslandCrystals.SourceId(1346,2014664)==0, "south camp source");
+    Check(IslandCrystals.SourceId(1346,2015429)==5571 && IslandCrystals.SourceId(1252,2015429)==0, "north camp source");
+    // Camp crystal physical position differs from landing reference position
+    Check(Vector3.Distance(IslandCrystals.SouthCamp.CrystalPosition, IslandCrystals.SouthCamp.LandingPosition) > 3f, "south camp crystal/landing must stay distinct");
+});
+Test("south pot travel prefers nearby interactable shard without returning to camp", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition + new Vector3(1, 0, 0), ActiveFates = [1977], Mounted = true };
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    r.Until(Phase.WaitingFate);
+    Check(r.Host.IslandTravelReturns == 0 && r.Host.IslandCrystalIds.SequenceEqual([4947u]) &&
+          !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
+        $"expected direct native travel from nearby shard: returns={r.Host.IslandTravelReturns} ids={string.Join(',', r.Host.IslandCrystalIds)}");
+});
+Test("south pot travel from far away returns to camp landing, approaches crystal, dismounts, then uses native travel", () =>
+{
+    var r = new Rig();
+    r.Host.SouthTravelReturnLanding = IslandCrystals.SouthCamp.LandingPosition + new Vector3(20, 0, 0);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = new(0, 100, 0), ActiveFates = [1976] };
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, AutoRecoverNoTreasure: true, TreasureRoundSeconds: 600));
+    r.Until(Phase.WaitingFate);
+    Check(r.Host.IslandTravelReturns == 1 && r.Host.IslandCrystalIds.SequenceEqual([4930u]) &&
+          r.Host.Moves.Any(p => NorthRoute.At(p, IslandCrystals.SouthCamp.CrystalPosition, 4.4f, 4)) &&
+          !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
+        $"south far pot travel failed: returns={r.Host.IslandTravelReturns} ids={string.Join(',', r.Host.IslandCrystalIds)}");
+});
+Test("south reroll approaches camp crystal when camp landing is far from physical crystal then teleports to cave", () =>
+{
+    var r = new Rig();
+    r.Host.CampArrival = false;
+    r.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    r.Until(Phase.Fighting);
+    r.Host.Game = r.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    r.Until(Phase.AwaitingHint);
+    r.Hint(new(HintKind.Found));
+    SelfOpen(r, true);
+    r.Host.PotObject = null;
+    r.Host.IslandCrystalIds.Clear();
+    // Simulate landing 20m away from the South camp physical crystal (still inside camp area).
+    r.Host.Game = r.Host.Game with { Position = IslandCrystals.SouthCamp.CrystalPosition + new Vector3(20, 0, 0) };
+    r.Hint(new(HintKind.SecondChance));
+    r.Until(Phase.AwaitingHint);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4929u]) &&
+          r.Host.Moves.Any(p => NorthRoute.At(p, IslandCrystals.SouthCamp.CrystalPosition, 4.4f, 4)) &&
+          !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
+        "south reroll did not walk to camp crystal before cave teleport");
+});
+Test("south reroll walks back to cave crystal when drifted during cave probe then teleports to region", () =>
+{
+    var r = WithBackup(second: true);
+    r.Host.IslandCrystalIds.Clear();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    // Still inside cave probe landing tolerance (32m), but outside native 6m interaction radius.
+    var drifted = cave.CrystalPosition + new Vector3(18, 0, 0);
+    r.Host.Game = r.Host.Game with { Position = drifted };
+    r.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
+    r.Until(Phase.AwaitingHint);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4928u]) &&
+          r.Host.Moves.Any(p => NorthRoute.At(p, cave.CrystalPosition, 4.4f, 4)) &&
+          !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
+        $"drifted cave probe did not walk back and teleport to sanctum: ids={string.Join(',', r.Host.IslandCrystalIds)}");
+});
+Test("south legacy fixed route with buff 1531 uses RequestCamp not RequestCurrencyReturn and preserves route progress", () =>
+{
+    var r = Rig.ReadyForHint(new(TreasureRoundSeconds: 600));
+    var curRetBefore = r.Host.IslandTravelReturns;
+    r.Host.IslandCrystalIds.Clear();
+    r.Hint(new(HintKind.Found));
+    r.Until(Phase.AfterOpening);
+    // Place far from any crystal while holding Buff 1531 right before the reroll teleport to 水晶洞窟.
+    r.Host.Game = r.Host.Game with { Position = new(0, 100, 0) };
+    r.Until(Phase.AwaitingHint);
+    Check(r.Host.Camps == 1 && r.Host.IslandTravelReturns == curRetBefore &&
+          r.Host.IslandCrystalIds.SequenceEqual([4929u]) &&
+          !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
+        $"legacy route buff1531 return/teleport wrong: camps={r.Host.Camps} curRetDelta={r.Host.IslandTravelReturns - curRetBefore} ids={string.Join(',', r.Host.IslandCrystalIds)}");
+    // Now trigger multi-segment route 续罐-西南 (Steps[0]=石塔水沼 -> ManualDanger).
+    r.Host.IslandCrystalIds.Clear();
+    r.Hint(new(HintKind.Direction, Direction.SouthWest));
+    r.Until(Phase.ManualDanger);
+    Check(r.Engine.RouteName == "续罐-西南" && r.Engine.RouteProgress == 1 &&
+          r.Host.IslandCrystalIds.Contains(4947u),
+        $"legacy multi-segment route wrong: route={r.Engine.RouteName}:{r.Engine.RouteProgress} ids={string.Join(',', r.Host.IslandCrystalIds)}");
+    // Whole-round timeout must NOT reset across camp return & crystal teleport.
+    r.Step(605);
+    Check(r.Engine.State == Phase.AbandoningTreasure && r.Engine.TreasureRoundsAbandoned == 1,
+        "legacy route crystal teleport reset whole-round timeout");
+});
+Test("south legacy fixed route prefers nearby crystal directly without returning to camp", () =>
+{
+    var r = Rig.ReadyForHint(new(TreasureRoundSeconds: 600));
+    var curRetBefore = r.Host.IslandTravelReturns;
+    r.Host.IslandCrystalIds.Clear();
+    var tower = IslandCrystals.All.First(c => c.AetheryteId == 4947);
+    r.Hint(new(HintKind.Found));
+    r.Until(Phase.AfterOpening);
+    r.Host.Game = r.Host.Game with { Position = tower.CrystalPosition + new Vector3(1, 0, 0) };
+    r.Until(Phase.AwaitingHint);
+    Check(r.Host.Camps == 0 && r.Host.IslandTravelReturns == curRetBefore &&
+          r.Host.IslandCrystalIds.SequenceEqual([4929u]),
+        $"nearby shard was not used directly on legacy route: camps={r.Host.Camps} ids={string.Join(',', r.Host.IslandCrystalIds)}");
+});
+Test("north reroll second crystal attempt still uses native travel and never falls back to /pdr ptp", () =>
+{
+    var r = NorthSecond();
+    var callsBefore = r.Host.CampCrystalCalls;
+    r.Host.AutoPotTeleportArrival = false;
+    r.Host.IslandCrystalDiagnostic = "魔路菜单超时";
+    r.Hint(new(HintKind.Direction, Direction.North, DistanceBand.VeryFar));
+    r.Until(Phase.AwaitingHint);
+    Check(r.Host.CampCrystalCalls - callsBefore == 2 && !r.Host.Commands.Any(c => c.StartsWith("/pdr ptp ")),
+        $"second attempt did not use native travel: delta={r.Host.CampCrystalCalls - callsBefore} cmds={string.Join(',', r.Host.Commands)}");
+    Check(r.Host.Notices.Any(n => n.Contains("魔路菜单超时")), "native diagnostic note was not recorded");
+});
+Test("external TravelBusy blocks crystal dispatch and user stop never cancels external Lifestream travel", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Host.TravelBusyValue = true;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 0 && r.Host.Moves.Count == 0, "dispatched crystal or nav while external TravelBusy");
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Engine.State == Phase.Idle, "user stop aborted external Lifestream travel");
+});
+Test("island crystal travel never calls global abort on user stop and blocks navigation until TravelBusy clears", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Host.AutoPotTeleportArrival = false;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && r.Host.IslandCrystalCalls == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 1, "island crystal travel did not start");
+    r.Host.TravelBusyValue = true;
+    r.Host.Game = r.Host.Game with { Position = IslandCrystals.All.First(c => c.AetheryteId == 4947).LandingPosition };
+    r.Step(3);
+    Check(r.Engine.State == Phase.Teleporting && r.Host.Moves.Count == 0, "started next navigation while TravelBusy");
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0 && r.Engine.State == Phase.Idle,
+        "island crystal stop must not invoke global Lifestream.Abort or cancel cast");
+});
+Test("Lifestream required only for city travel", () =>
+{
+    Check(LifestreamCheck.Validate(default, false, out var summary, out _) && summary.Contains("原生"), "island startup");
+    Check(!LifestreamCheck.Validate(default, true, out _, out var e1) && e1.Contains("Lifestream"), "missing plugin");
+    Check(!LifestreamCheck.Validate(new(true,false,true,true), true, out _, out var e2) && e2.Contains("IsBusy"), "busy IPC");
+    Check(!LifestreamCheck.Validate(new(true,true,false,true), true, out _, out var e3) && e3.Contains("Teleport"), "city IPC");
+    Check(!LifestreamCheck.Validate(new(true,true,true,false), true, out _, out var e4) && e4.Contains("AethernetTeleportById"), "village IPC");
+    Check(LifestreamCheck.Validate(new(true,true,true,true), true, out _, out _), "complete world travel");
+    var dr = DrModuleCheck.ProbeAll(Dual(), true, m => m == "OccultCrescentHelper" ? null : true);
+    Check(DrModuleCheck.FormatWarnings(dr) == "", "absent OccultCrescentHelper should not trigger DR warning");
+});
+Test("review south owned request that stays busy must settle after leg timeout without global abort", () =>
+{
+    var r = WithBackup(second: true);
+    r.Host.AutoPotTeleportArrival = false;
+    r.Host.IslandCrystalIds.Clear();
+    r.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
+    for (var i = 0; i < 12 && r.Host.IslandCrystalIds.Count == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4928u]), "setup did not accept a region crystal request");
+    var filteredCount = r.Engine.CandidateCount;
+    Check(filteredCount > 0 && filteredCount < 20, $"expected filtered candidates, got {filteredCount}");
+    var movesBefore = r.Host.Moves.Count;
+    r.Host.TravelBusyValue = true;
+    for (var i = 0; i < 55; i++) r.Step();
+    Check(r.Host.Notices.Any(n => n.Contains("南岛续罐收尾")), "South crystal leg stayed busy beyond timeout without entering settlement");
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0, $"South crystal timeout must not call global Abort: aborts={r.Host.TravelAborts}");
+    Check(r.Host.IslandCrystalIds.Count == 1, "issued a new crystal teleport while still busy");
+    Check(r.Host.Moves.Count == movesBefore, "started navigation while Lifestream still busy");
+    // Stay busy longer: must stay in settlement with zero Abort.
+    r.Step(30);
+    Check(r.Host.TravelAborts == 0, "global Abort fired during settlement");
+    // Once idle and stable, resume candidate navigation with filtered candidates preserved.
+    r.Host.TravelBusyValue = false;
+    for (var i = 0; i < 10 && r.Host.Moves.Count == movesBefore; i++) r.Step();
+    Check(r.Engine.CandidateCount == filteredCount, "filtered candidates were lost after settlement");
+    Check(r.Host.Moves.Count > movesBefore, "did not resume candidate navigation after Lifestream became idle");
+    // Whole-round 600s timeout must remain active and not reset.
+    r.Step(520);
+    Check(r.Engine.State == Phase.AbandoningTreasure && r.Engine.TreasureRoundsAbandoned == 1,
+        $"whole-round timeout did not trigger: state={r.Engine.State}, abandoned={r.Engine.TreasureRoundsAbandoned}");
+});
+Test("south reroll return and cave legs time out while TravelBusy stays true and settle without abort", () =>
+{
+    // Return leg staying busy past 40s
+    var rRet = new Rig();
+    rRet.Host.CampArrival = false;
+    rRet.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rRet.Until(Phase.Fighting);
+    rRet.Host.Game = rRet.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rRet.Until(Phase.AwaitingHint);
+    rRet.Hint(new(HintKind.Found));
+    SelfOpen(rRet, true);
+    rRet.Host.PotObject = null;
+    rRet.Host.Game = rRet.Host.Game with { Position = new(0, 100, 0) };
+    rRet.Hint(new(HintKind.SecondChance));
+    rRet.Until(Phase.SearchingCandidates);
+    var campsBefore = rRet.Host.Camps;
+    var movesBeforeRet = rRet.Host.Moves.Count;
+    rRet.Host.TravelBusyValue = true;
+    for (var i = 0; i < 55; i++) rRet.Step();
+    Check(rRet.Host.Camps == campsBefore, "Return leg issued camp request while TravelBusy");
+    Check(rRet.Host.Moves.Count == movesBeforeRet, "Return settling started navigation while TravelBusy");
+    Check(rRet.Host.TravelAborts == 0, "Return leg called global Abort");
+    Check(rRet.Host.Notices.Any(n => n.Contains("南岛续罐收尾")), "Return leg did not enter settlement on timeout");
+    rRet.Host.TravelBusyValue = false;
+    rRet.Until(Phase.Probe, 20);
+    // Cave leg staying busy past 40s after request accepted
+    var rCave = new Rig();
+    rCave.Host.CampArrival = true;
+    rCave.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rCave.Until(Phase.Fighting);
+    rCave.Host.Game = rCave.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rCave.Until(Phase.AwaitingHint);
+    rCave.Hint(new(HintKind.Found));
+    SelfOpen(rCave, true);
+    rCave.Host.PotObject = null;
+    rCave.Host.AutoPotTeleportArrival = false;
+    rCave.Host.IslandCrystalIds.Clear();
+    rCave.Host.Game = rCave.Host.Game with { Position = IslandCrystals.SouthCamp.CrystalPosition };
+    rCave.Hint(new(HintKind.SecondChance));
+    for (var i = 0; i < 20 && rCave.Host.IslandCrystalIds.Count == 0; i++) rCave.Step();
+    Check(rCave.Host.IslandCrystalIds.SequenceEqual([4929u]), "Cave setup did not accept crystal request");
+    var caveMovesBefore = rCave.Host.Moves.Count;
+    rCave.Host.TravelBusyValue = true;
+    for (var i = 0; i < 55; i++) rCave.Step();
+    Check(rCave.Host.TravelAborts == 0 && rCave.Host.CastCancels == 0, $"Cave leg must not call global Abort: aborts={rCave.Host.TravelAborts}");
+    Check(rCave.Host.Notices.Any(n => n.Contains("南岛续罐收尾")), "Cave leg did not enter settlement on timeout");
+    Check(rCave.Host.IslandCrystalIds.Count == 1, "Cave leg issued duplicate teleport while busy");
+    Check(rCave.Host.Moves.Count == caveMovesBefore, "Cave leg started nav while busy");
+    rCave.Host.TravelBusyValue = false;
+    rCave.Until(Phase.Probe, 20);
+});
+Test("review a new player travel after owned request ends idle must survive user stop", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Host.AutoPotTeleportArrival = false;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && r.Host.IslandCrystalCalls == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 1, "setup did not accept our crystal request");
+    r.Host.TravelBusyValue = true;
+    r.Step(1);
+    r.Host.TravelBusyValue = false;
+    r.Step(1); // Our request has ended without a landing.
+    r.Host.TravelBusyValue = true; // The player starts a different request.
+    r.Step(1);
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0,
+        $"Stopping the assistant aborted a later player's request: aborts={r.Host.TravelAborts}, castCancels={r.Host.CastCancels}");
+});
+Test("island crystal sequence change clears ownership and avoids global abort on stop", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Host.AutoPotTeleportArrival = false;
+    r.Host.HasAethernetSequence = true;
+    r.Host.AethernetSequence = 5;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && r.Host.IslandCrystalCalls == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 1 && r.Host.AethernetSequence == 6, "setup did not bump sequence");
+    r.Host.TravelBusyValue = true;
+    r.Step(1);
+    // Another request replaces ours (seq advances 6 -> 7) while still busy.
+    r.Host.AethernetSequence = 7;
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0,
+        $"Stop aborted a replaced sequence request: aborts={r.Host.TravelAborts}");
+});
+Test("island crystal same sequence with external takeover failed status or casting never aborts", () =>
+{
+    // Subcase A: Busy -> Idle -> Busy with unchanged sequence (non-aethernet player move/teleport)
+    var rA = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    rA.Host.Game = rA.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    rA.Host.AutoPotTeleportArrival = false;
+    rA.Host.HasAethernetSequence = true;
+    rA.Host.AethernetSequence = 10;
+    rA.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && rA.Host.IslandCrystalCalls == 0; i++) rA.Step();
+    rA.Host.TravelBusyValue = true;
+    rA.Step(1);
+    rA.Host.TravelBusyValue = false;
+    rA.Step(1);
+    rA.Host.TravelBusyValue = true; // Same sequence=11, external non-aethernet Lifestream task
+    rA.Step(1);
+    rA.Engine.Stop(rA.Time);
+    Check(rA.Host.TravelAborts == 0 && rA.Host.CastCancels == 0, "Subcase A aborted external task with same sequence");
+
+    // Subcase B: Lifestream reports Failed (status=3) for our sequence while still busy
+    var rB = new Rig();
+    rB.Host.Game = rB.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    rB.Host.AutoPotTeleportArrival = false;
+    rB.Host.HasAethernetSequence = true;
+    rB.Host.AethernetSequence = 20;
+    rB.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && rB.Host.IslandCrystalCalls == 0; i++) rB.Step();
+    rB.Host.TravelBusyValue = true;
+    rB.Host.AethernetStatus = 3; // Failed
+    rB.Step(1);
+    rB.Engine.Stop(rB.Time);
+    Check(rB.Host.TravelAborts == 0 && rB.Host.CastCancels == 0, "Subcase B aborted despite Failed status");
+
+    // Subcase C: Character is casting while TravelBusy with same sequence
+    var rC = new Rig();
+    rC.Host.Game = rC.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    rC.Host.AutoPotTeleportArrival = false;
+    rC.Host.HasAethernetSequence = true;
+    rC.Host.AethernetSequence = 30;
+    rC.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && rC.Host.IslandCrystalCalls == 0; i++) rC.Step();
+    rC.Host.TravelBusyValue = true;
+    rC.Step(1);
+    rC.Host.Game = rC.Host.Game with { Casting = true };
+    rC.Step(1);
+    rC.Engine.Stop(rC.Time);
+    Check(rC.Host.TravelAborts == 0 && rC.Host.CastCancels == 0, "Subcase C aborted or cancelled cast while player casting");
+});
+Test("island crystal IPC error or Unknown state blocks movement, skips abort, and resumes when Idle", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    var targetLanding = IslandCrystals.All.First(c => c.AetheryteId == 4947).LandingPosition;
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Host.AutoPotTeleportArrival = false;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && r.Host.IslandCrystalCalls == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalCalls == 1, "setup did not accept crystal request");
+    // IPC starts throwing while player is already at target landing: must NOT start next movement or abort.
+    r.Host.ThrowTravelRead = true;
+    r.Host.Game = r.Host.Game with { Position = targetLanding };
+    r.Step(5);
+    Check(r.Host.Moves.Count == 0 && r.Engine.State == Phase.Teleporting,
+        $"Unknown travel state allowed movement: moves={r.Host.Moves.Count}, state={r.Engine.State}");
+    // When IPC recovers to Idle at target landing, normal progression resumes.
+    r.Host.ThrowTravelRead = false;
+    r.Host.TravelStateOverride = TravelState.Idle;
+    r.Step(2);
+    Check(r.Engine.State == Phase.WaitingFate, $"did not advance after Idle restored: state={r.Engine.State}");
+
+    // Stop during Unknown IPC exception must never call global Abort or cancel cast.
+    var rStop = new Rig();
+    rStop.Host.Game = rStop.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    rStop.Host.AutoPotTeleportArrival = false;
+    rStop.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && rStop.Host.IslandCrystalCalls == 0; i++) rStop.Step();
+    rStop.Host.TravelBusyValue = true;
+    rStop.Step(1);
+    rStop.Host.ThrowTravelRead = true;
+    rStop.Engine.Stop(rStop.Time);
+    Check(rStop.Host.TravelAborts == 0 && rStop.Host.CastCancels == 0,
+        $"Stop during Unknown IPC error called Abort: aborts={rStop.Host.TravelAborts}");
+
+    // South settling while Unknown keeps waiting cleanly and still honors 600s round timeout.
+    var rSettle = WithBackup(second: true);
+    rSettle.Host.AutoPotTeleportArrival = false;
+    rSettle.Host.IslandCrystalIds.Clear();
+    rSettle.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
+    for (var i = 0; i < 12 && rSettle.Host.IslandCrystalIds.Count == 0; i++) rSettle.Step();
+    var movesBefore = rSettle.Host.Moves.Count;
+    rSettle.Host.TravelStateOverride = TravelState.Unknown;
+    rSettle.Step(60);
+    Check(rSettle.Host.TravelAborts == 0, "South settling aborted while travel state Unknown");
+    Check(rSettle.Host.Moves.Count == movesBefore, "South settling moved while travel state Unknown");
+    rSettle.Step(550);
+    Check(rSettle.Engine.State == Phase.AbandoningTreasure && rSettle.Engine.TreasureRoundsAbandoned == 1,
+        $"whole-round 600s timeout blocked by Unknown travel state: state={rSettle.Engine.State}");
+});
+Test("post-dispatch initial Idle frame followed by Busy still avoids global abort on stop", () =>
+{
+    var r = new Rig();
+    var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Host.AutoPotTeleportArrival = false;
+    r.Host.HasAethernetSequence = true;
+    r.Host.AethernetSequence = 40;
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    for (var i = 0; i < 20 && r.Host.IslandCrystalCalls == 0; i++) r.Step();
+    r.Host.TravelBusyValue = false;
+    r.Step(0.5);
+    r.Host.TravelBusyValue = true;
+    r.Step(0.5);
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0 && r.Engine.State == Phase.Idle,
+        $"Island crystal stop must never call global Abort: aborts={r.Host.TravelAborts}, castCancels={r.Host.CastCancels}");
+});
+Rig ReviewRegionRequest()
+{
+    var r = WithBackup(second: true);
+    r.Host.HasAethernetSequence = true;
+    r.Host.AethernetSequence = 50;
+    r.Host.AutoPotTeleportArrival = false;
+    r.Host.IslandCrystalIds.Clear();
+    r.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
+    for (var i = 0; i < 12 && r.Host.IslandCrystalIds.Count == 0; i++) r.Step();
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4928u]) && r.Host.AethernetSequence == 51, "setup failed");
+    r.Host.TravelBusyValue = true;
+    r.Step();
+    return r;
+}
+Test("audit sequence IPC disappears on stop", () =>
+{
+    var r = ReviewRegionRequest();
+    r.Host.HasAethernetSequence = false;
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0, $"global aborts without sequence={r.Host.TravelAborts}");
+});
+Test("audit unsampled Idle with manual non-aethernet takeover", () =>
+{
+    var r = ReviewRegionRequest();
+    r.Host.TravelBusyValue = false;
+    r.Host.TravelBusyValue = true;
+    r.Step();
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0, $"global aborts with unchanged seq={r.Host.TravelAborts}, status={r.Host.AethernetStatus}");
+});
+Test("audit unknown gap then another busy, no idle sampled", () =>
+{
+    var r = ReviewRegionRequest();
+    r.Host.ThrowTravelRead = true;
+    r.Step();
+    r.Host.ThrowTravelRead = false;
+    r.Step();
+    r.Engine.Stop(r.Time);
+    Check(r.Host.TravelAborts == 0 && r.Host.CastCancels == 0, $"global aborts after unreadable interval={r.Host.TravelAborts}");
+});
+Test("audit region reached while still busy beyond deadline", () =>
+{
+    var r = ReviewRegionRequest();
+    var filtered = r.Engine.CandidateCount;
+    var movesBefore = r.Host.Moves.Count;
+    r.Host.Game = r.Host.Game with { Position = IslandCrystals.All.Single(c => c.AetheryteId == 4928).LandingPosition };
+    for (int i = 0; i < 55; i++) r.Step();
+    Check(r.Host.Notices.Any(n => n.Contains("南岛续罐收尾")), $"phase={r.Engine.State} detail={r.Engine.TreasureDetail} no settlement");
+    Check(r.Host.TravelAborts == 0 && r.Host.Moves.Count == movesBefore, "aborted or moved while still busy");
+    r.Host.TravelBusyValue = false;
+    for (int i = 0; i < 10 && r.Host.Moves.Count == movesBefore; i++) r.Step();
+    Check(r.Engine.CandidateCount == filtered && r.Host.Moves.Count > movesBefore, "did not resume with filtered candidates after Idle");
+});
+Test("audit missing Lifestream permits island startup without DR fallback", () =>
+{
+    var accepted = LifestreamCheck.Validate(default, false, out _, out _);
+    Check(accepted, "missing Lifestream must permit island startup");
+    var r = new Rig();
+    r.Host.TravelStateOverride = LifestreamCheck.WithoutBusyIpc(false).State;
+    var cave = IslandCrystals.All.Single(c => c.AetheryteId == 4929);
+    r.Host.Game = r.Host.Game with { Territory = 1252, Position = cave.CrystalPosition, ActiveFates = [1977] };
+    r.Start(new(Controller: TreasureController.Dynamic, EntryIsland: EntryIsland.South, TreasureRoundSeconds: 600));
+    r.Until(Phase.WaitingFate);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4947u]), "missing Lifestream blocked native travel");
+    Check(!r.Host.Commands.Any(cmd => cmd.StartsWith("/pdr ptp ")), "legacy /pdr ptp must never be dispatched");
+    Check(r.Host.TravelAborts == 0, "native travel must never trigger global Abort");
+});
+Test("arrived while still Busy or Unknown triggers timeout across south return/cave, north crystal, and pot travel", () =>
+{
+    // South Return arrived at camp while Busy
+    var rRet = new Rig();
+    rRet.Host.CampArrival = false;
+    rRet.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rRet.Until(Phase.Fighting);
+    rRet.Host.Game = rRet.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rRet.Until(Phase.AwaitingHint);
+    rRet.Hint(new(HintKind.Found));
+    SelfOpen(rRet, true);
+    rRet.Host.PotObject = null;
+    rRet.Host.Game = rRet.Host.Game with { Position = IslandCrystals.SouthCamp.LandingPosition };
+    rRet.Host.TravelBusyValue = true;
+    rRet.Hint(new(HintKind.SecondChance));
+    for (int i = 0; i < 55; i++) rRet.Step();
+    Check(rRet.Host.Notices.Any(n => n.Contains("南岛续罐收尾")) && rRet.Host.TravelAborts == 0, "South Return arrived-while-busy did not settle");
+    rRet.Host.TravelBusyValue = false;
+    rRet.Until(Phase.Probe, 20);
+
+    // South Cave arrived at cave while Unknown
+    var rCave = new Rig();
+    rCave.Host.CampArrival = true;
+    rCave.Start(SelfTreasure(EntryIsland.South) with { SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rCave.Until(Phase.Fighting);
+    rCave.Host.Game = rCave.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rCave.Until(Phase.AwaitingHint);
+    rCave.Hint(new(HintKind.Found));
+    SelfOpen(rCave, true);
+    rCave.Host.PotObject = null;
+    rCave.Host.AutoPotTeleportArrival = false;
+    rCave.Host.IslandCrystalIds.Clear();
+    rCave.Host.Game = rCave.Host.Game with { Position = IslandCrystals.SouthCamp.CrystalPosition };
+    rCave.Hint(new(HintKind.SecondChance));
+    for (int i = 0; i < 20 && rCave.Host.IslandCrystalIds.Count == 0; i++) rCave.Step();
+    rCave.Host.Game = rCave.Host.Game with { Position = IslandCrystals.All.Single(c => c.AetheryteId == 4929).LandingPosition };
+    rCave.Host.TravelStateOverride = TravelState.Unknown;
+    for (int i = 0; i < 55; i++) rCave.Step();
+    Check(rCave.Host.Notices.Any(n => n.Contains("南岛续罐收尾")) && rCave.Host.TravelAborts == 0, "South Cave arrived-while-unknown did not settle");
+    rCave.Host.TravelStateOverride = TravelState.Idle;
+    rCave.Until(Phase.Probe, 20);
+
+    // North reroll Crystal arrived at target while Busy
+    var rNorth = NorthSecond();
+    rNorth.Host.AutoPotTeleportArrival = false;
+    rNorth.Hint(new(HintKind.Direction, Direction.North, DistanceBand.VeryFar));
+    for (int i = 0; i < 20 && rNorth.Host.CampCrystalCalls == 0; i++) rNorth.Step();
+    rNorth.Host.Game = rNorth.Host.Game with { Position = IslandCrystals.All.Single(c => c.AetheryteId == 5572).LandingPosition };
+    rNorth.Host.TravelBusyValue = true;
+    for (int i = 0; i < 50; i++) rNorth.Step();
+    Check(rNorth.Engine.State == Phase.Probe && rNorth.Host.TravelAborts == 0, $"North crystal arrived-while-busy stuck: {rNorth.Engine.State}");
+    var usesWhileBusy = rNorth.Host.ItemUses;
+    rNorth.Step(10);
+    Check(rNorth.Host.ItemUses == usesWhileBusy, "North probe used item while Lifestream still busy");
+
+    // Pot travel arrived at target while Busy -> 50s timeout -> Recovering without Abort
+    var rPot = NorthCampTrip(NorthRoute.Camp);
+    rPot.Host.AutoPotTeleportArrival = false;
+    for (int i = 0; i < 20 && rPot.Host.CampCrystalCalls == 0; i++) rPot.Step();
+    rPot.Host.Game = rPot.Host.Game with { Position = IslandCrystals.All.Single(c => c.AetheryteId == 5572).LandingPosition };
+    rPot.Host.TravelBusyValue = true;
+    for (int i = 0; i < 65; i++) rPot.Step();
+    Check(rPot.Engine.State == Phase.Recovering && rPot.Host.TravelAborts == 0, $"Pot travel arrived-while-busy stuck: {rPot.Engine.State}");
+});
+Test("death and 600s round timeout during island crystal Busy never abort player Lifestream or cancel cast", () =>
+{
+    var rDeath = new Rig();
+    rDeath.Host.HasAethernetSequence = true;
+    rDeath.Host.AethernetSequence = 60;
+    rDeath.Start(SelfTreasure(EntryIsland.South) with { AutoRevive = true, SouthReturnToCamp = true, TreasureRoundSeconds = 600 });
+    rDeath.Until(Phase.Fighting);
+    rDeath.Host.Game = rDeath.Host.Game with { ActiveFates = [], HasTreasureStatus = true };
+    rDeath.Until(Phase.AwaitingHint);
+    rDeath.Hint(new(HintKind.Found));
+    SelfOpen(rDeath, true);
+    rDeath.Host.PotObject = null;
+    rDeath.Host.AutoPotTeleportArrival = false;
+    rDeath.Host.IslandCrystalIds.Clear();
+    rDeath.Host.Game = rDeath.Host.Game with { Position = IslandCrystals.SouthCamp.CrystalPosition };
+    rDeath.Hint(new(HintKind.SecondChance));
+    for (var i = 0; i < 20 && rDeath.Host.IslandCrystalIds.Count == 0; i++) rDeath.Step();
+    rDeath.Host.TravelBusyValue = true;
+    rDeath.Host.Game = rDeath.Host.Game with { Dead = true, Casting = true };
+    rDeath.Step();
+    Check(rDeath.Engine.State == Phase.Reviving && rDeath.Host.TravelAborts == 0 && rDeath.Host.CastCancels == 0,
+        $"Death(Reviving) aborted Lifestream or cancelled cast: state={rDeath.Engine.State}, aborts={rDeath.Host.TravelAborts}");
+
+    var rDeathFault = ReviewRegionRequest();
+    rDeathFault.Host.Game = rDeathFault.Host.Game with { Dead = true, Casting = true };
+    rDeathFault.Step();
+    Check(rDeathFault.Engine.State == Phase.Faulted && rDeathFault.Host.TravelAborts == 0 && rDeathFault.Host.CastCancels == 0,
+        $"Death(Faulted) aborted Lifestream or cancelled cast: state={rDeathFault.Engine.State}, aborts={rDeathFault.Host.TravelAborts}");
+
+    var rTimeout = ReviewRegionRequest();
+    rTimeout.Host.Game = rTimeout.Host.Game with { Casting = true };
+    rTimeout.Step(605);
+    Check(rTimeout.Engine.State == Phase.AbandoningTreasure && rTimeout.Engine.TreasureRoundsAbandoned == 1 &&
+          rTimeout.Host.TravelAborts == 0 && rTimeout.Host.CastCancels == 0,
+        $"600s round timeout aborted Lifestream or cancelled cast: state={rTimeout.Engine.State}, aborts={rTimeout.Host.TravelAborts}");
+    Check(!rTimeout.Host.Commands.Contains("/pdr leaveduty"), "Left duty while TravelBusy and Casting");
+});
+Test("audit round timeout must not leave with IsBusy IPC unavailable", () =>
+{
+    var r = ReviewRegionRequest();
+    r.Host.TravelBusyValue = false; // Plugin.TravelBusy returns false when IsBusy throws.
+    r.Host.ThrowTravelRead = true;
+    r.Step(605);
+    Check(r.Engine.State == Phase.AbandoningTreasure, "setup: round timeout missing");
+    for(int i=0; i<8; i++) r.Step();
+    Check(!r.Host.Commands.Contains("/pdr leaveduty"), $"left duty during Unknown, phase={r.Engine.State}");
+    r.Host.ThrowTravelRead = false;
+    for(int i=0; i<8; i++) r.Step();
+    Check(r.Host.Commands.Contains("/pdr leaveduty"), "no exit after stable Idle");
+});
+Test("audit travel restart during PreparingExit after north crystal timeout", () =>
+{
+    var r = NorthCampTrip(NorthRoute.Camp);
+    r.Host.AutoPotTeleportArrival = false;
+    r.Until(Phase.Recovering);
+    r.Until(Phase.PreparingExit);
+    r.Host.TravelBusyValue = true;
+    for(int i=0; i<8; i++)r.Step();
+    Check(!r.Host.Commands.Contains("/pdr leaveduty"), $"left duty while Busy, phase={r.Engine.State}");
+    r.Host.TravelBusyValue = false;
+    for (int i = 0; i < 8; i++) r.Step();
+    Check(r.Host.Commands.Contains("/pdr leaveduty"), "exit did not resume after travel");
+});
+Test("audit external travel after west landing before wind navigation", () =>
+{
+    var r = NorthSecond();
+    r.Hint(new(HintKind.Direction, Direction.West, DistanceBand.VeryFar));
+    for(int i=0; i<25 && !r.Engine.TreasureDetail.Contains("已抵达浮游遗迹"); i++)r.Step();
+    Check(r.Engine.TreasureDetail.Contains("已抵达浮游遗迹"), $"setup failed {r.Engine.TreasureDetail}");
+    var moves = r.Host.Moves.Count;
+    r.Host.TravelBusyValue = true;
+    for(int i=0;i<10;i++)r.Step();
+    Check(r.Host.Moves.Count==moves, $"dispatched {r.Host.Moves.Count-moves} moves while Busy");
+    r.Host.TravelBusyValue = false;
+    for (int i = 0; i < 8 && r.Host.Moves.Count == moves; i++) r.Step();
+    Check(r.Host.Moves.Count > moves, "wind approach failed to resume");
+});
+Test("audit external travel during coffer approach", () =>
+{
+    var r = ReadySelf();
+    r.Hint(new(HintKind.Found));
+    r.Host.PotObject = new(102, r.Host.Game.Position + Vector3.UnitX * 6, true, false, true);
+    Check(r.Engine.State == Phase.Opening, "setup: no opening");
+    var moves = r.Host.Moves.Count;
+    r.Host.TravelBusyValue = true;
+    for(int i=0;i<10;i++)r.Step();
+    Check(r.Host.Moves.Count==moves, $"dispatched {r.Host.Moves.Count-moves} coffer moves while Busy");
+    r.Host.TravelBusyValue = false;
+    for (int i = 0; i < 8 && r.Host.Moves.Count == moves; i++) r.Step();
+    Check(r.Host.Moves.Count > moves, "coffer approach failed to resume");
+});
+Test("audit south settling must wait two stable seconds after zoning", () =>
+{
+    var r = ReviewRegionRequest();
+    for(int i=0;i<55;i++)r.Step();
+    Check(r.Host.Notices.Any(n=>n.Contains("南岛续罐收尾")), "setup failed");
+    r.Host.TravelBusyValue=false;
+    r.Step();
+    r.Host.Game=r.Host.Game with {Zoning=true, Ready=false};
+    r.Step(4);
+    r.Host.Game=r.Host.Game with {Zoning=false, Ready=true};
+    r.Step(0.1);
+    Check(r.Engine.Detail.Contains("收尾"), $"left settling on first ready tick: {r.Engine.Detail}");
+    r.Step(2.2);
+    Check(!r.Engine.Detail.Contains("收尾"), "did not resume after two stable seconds");
+});
+NativeCrystalTests.Run(Test, Check);
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
 
@@ -4088,6 +4746,12 @@ sealed class FakeHost : IAutomationHost
     public LinkerSnapshot Linker=new(false,"",[],"no linker");
     public bool AutoArrive=true, InteractionIsCoffer=true, StopAck=true; public uint[]? EntryFates;
     public bool AutoRuntimeEnabled, TravelBusyValue, AutoTravelArrival=true, CityCrystalAvailable=true, AutoEntryArrival=true;
+    public TravelState? TravelStateOverride;
+    public bool ThrowTravelRead, HasAethernetSequence, AutoAdvanceAethernetSequence=true;
+    public uint AethernetSequence;
+    public int AethernetStatus { get; set; }
+    public int AethernetFailure { get; set; }
+    public int CastCancels;
     public DrTaskState DrTaskStatus=DrTaskState.Idle;
     public string DrTaskDetail="FakeHost DR idle";
     public bool ThrowDrTaskRead, DrEntryAbortedValue;
@@ -4110,14 +4774,22 @@ sealed class FakeHost : IAutomationHost
     public bool HideSucceeds=true,CampArrival=true;
     public bool RequestCamp(){Camps++;if(CampArrival)Game=Game with {Position=Game.Territory==AutomationEngine.Island?Routes.Aetherytes["调查队营地"]:NorthRoute.Camp};return true;}
     public bool ConfirmCamp()=>false;
-    public int NorthTravelReturns,NorthTravelConfirms,CampCrystalCalls;
-    public bool TravelReturnAccepted=true,TravelReturnArrival=true,TravelReturnNeedsConfirm,CampCrystalAccepted;
+    public int NorthTravelReturns,NorthTravelConfirms,CampCrystalCalls,IslandTravelReturns,IslandTravelConfirms,IslandCrystalCalls;
+    public bool TravelReturnAccepted=true,TravelReturnArrival=true,TravelReturnNeedsConfirm,CampCrystalAccepted=true;
+    public bool NearIslandCrystal(uint territory,Vector3 position) =>
+        IslandCrystals.FindNearbyInteractable(territory,position)!=null;
+    public void CancelIslandCrystal(string reason) { }
+    public string IslandCrystalDiagnostic="";
+    public readonly List<string> IslandCrystalTargets=[];
+    public readonly List<uint> IslandCrystalIds=[];
     private bool travelReturnPending;
     public Vector3 TravelReturnLanding=NorthRoute.Camp;
+    public Vector3 SouthTravelReturnLanding=Routes.Aetherytes["调查队营地"];
     public readonly List<string> CampTravelEvents=[];
     public bool RequestNorthTravelReturn(out string reason)
     {
-        NorthTravelReturns++;CampTravelEvents.Add("亚返回");reason="test";
+        NorthTravelReturns++;IslandTravelReturns++;CampTravelEvents.Add("亚返回");reason="test";
+        if(Game.HasTreasureStatus)return false;
         if(!TravelReturnAccepted)return false;
         travelReturnPending=true;
         if(TravelReturnArrival && !TravelReturnNeedsConfirm)Game=Game with {Position=TravelReturnLanding};
@@ -4125,19 +4797,48 @@ sealed class FakeHost : IAutomationHost
     }
     public bool ConfirmNorthTravelReturn()
     {
-        NorthTravelConfirms++;
+        NorthTravelConfirms++;IslandTravelConfirms++;
         if(!travelReturnPending || !TravelReturnNeedsConfirm)return false;
         travelReturnPending=false;
         if(TravelReturnArrival)Game=Game with {Position=TravelReturnLanding};
         return true;
     }
-    public bool TryCampCrystal(uint placeId)
+    public bool RequestIslandTravelReturn(EntryIsland island,out string reason)
     {
-        CampCrystalCalls++;CampTravelEvents.Add("主水晶");
-        if(!NorthRoute.At(Game.Position,NorthRoute.Camp,4.5f,4))throw new Exception("crystal used outside interaction range");
+        if(island==EntryIsland.North)return RequestNorthTravelReturn(out reason);
+        IslandTravelReturns++;CampTravelEvents.Add("南岛亚返回");reason="test";
+        // Match real Plugin.CampTravel.RequestCurrencyReturn: refuse when Buff 1531 is active.
+        if(Game.HasTreasureStatus){reason="存在指引财宝，拒绝亚返回";return false;}
+        if(!TravelReturnAccepted)return false;
+        travelReturnPending=true;
+        if(TravelReturnArrival && !TravelReturnNeedsConfirm)Game=Game with {Position=SouthTravelReturnLanding};
+        return true;
+    }
+    public bool ConfirmIslandTravelReturn(EntryIsland island)
+    {
+        if(island==EntryIsland.North)return ConfirmNorthTravelReturn();
+        IslandTravelConfirms++;
+        if(!travelReturnPending || !TravelReturnNeedsConfirm)return false;
+        travelReturnPending=false;
+        if(TravelReturnArrival)Game=Game with {Position=SouthTravelReturnLanding};
+        return true;
+    }
+    public string ReadIslandCrystalDiagnostic()=>IslandCrystalDiagnostic;
+    public bool TryIslandCrystal(uint placeId,out string diagnostic)
+    {
+        if(!IslandCrystals.TryFindByAetheryteId(Game.Territory,placeId,out var target))
+            throw new Exception($"cross-island or unknown AetheryteId={placeId} for territory={Game.Territory}");
+        if(!NearIslandCrystal(Game.Territory,Game.Position))
+            throw new Exception("native interaction outside crystal range");
+        IslandCrystalCalls++;
+        if(Game.Territory==AutomationEngine.NorthIsland){CampCrystalCalls++;CampTravelEvents.Add("主水晶");}
+        else CampTravelEvents.Add("南岛水晶:"+target.Name);
+        IslandCrystalTargets.Add(target.Name);
+        IslandCrystalIds.Add(placeId);
+        diagnostic=IslandCrystalDiagnostic;
         if(!CampCrystalAccepted)return false;
-        var name=placeId switch {5572u=>"沉没圣堂前",5573u=>"浮游遗迹",5574u=>"腐坏的街道前",_=>throw new Exception("wrong crystal")};
-        if(AutoPotTeleportArrival)Game=Game with {Position=PotZones.Aetherytes[name]};
+        if(HasAethernetSequence && AutoAdvanceAethernetSequence){AethernetSequence++;AethernetStatus=2;}
+        if(AutoPotTeleportArrival)Game=Game with {Position=target.LandingPosition};
         return true;
     }
     public JobState ReadJob()=>Job;
@@ -4162,6 +4863,12 @@ sealed class FakeHost : IAutomationHost
         AutoRuntimeEnabled=false;return true;
     }
     public bool TravelBusy=>TravelBusyValue;
+    public TravelObservation ReadTravelState()
+    {
+        if(ThrowTravelRead)throw new InvalidOperationException("Lifestream IPC error");
+        var state=TravelStateOverride ?? (TravelBusyValue ? TravelState.Busy : TravelState.Idle);
+        return new(state, state.ToString());
+    }
     public bool BeginCityTravel(out string error)
     {
         Travels.Add("city");
@@ -4183,12 +4890,11 @@ sealed class FakeHost : IAutomationHost
         if(AutoReviveArrival && ReviveCallInvoked)Game=Game with {Dead=false,Position=Game.Territory==1346?new(882.2f,258.5f,882):new(834,73,-694)};
         return ReviveCallInvoked;
     }
-    public void CancelTravel()=>TravelAborts++;
+    public void CancelTravel(){TravelAborts++;if(Game.Casting)CastCancels++;}
     public bool BattleStopConfirmed=>StopAck;
     public bool SendCommand(string command)
     {
         Commands.Add(command);
-        if(AutoPotTeleportArrival && command.StartsWith("/pdr ptp "))Game=Game with {Position=PotZones.Aetherytes[command[9..]]};
         if(command=="/pdr leaveduty")Game=Game with {Territory=1278,HasTreasureStatus=false,Position=PreservePositionOnVillage ? Game.Position : VillageLandingPosition};
         if(AutoEntryArrival && command=="/pdrfe ocs")Game=Game with {Territory=1252,ActiveFates=EntryFates ?? [1977]};
         if(AutoEntryArrival && command=="/pdrfe ocn")Game=Game with {Territory=1346,ActiveFates=EntryFates ?? [2072]};

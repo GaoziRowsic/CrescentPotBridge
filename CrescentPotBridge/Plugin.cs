@@ -62,7 +62,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     private LinkerSnapshot linker = new(false, "", [], "尚未读取Eureka Linker。");
     private double nextLinkerRead, nextTick, nextHeartbeat;
     private bool visible = true, disposed;
-    private string dependencies = "启动时检查DR、Bocchi、战斗插件及所选导航。";
+    private string dependencies = "启动时检查原生魔路、DR、Bocchi、战斗插件及导航。副本外旅行按需检查 Lifestream。";
     private FieldMarker[]? oldMarkers, ownMarkers;
     private bool logFailureReported;
     private double bocchiStopRequested = double.PositiveInfinity, bocchiStopConfirmed = double.NegativeInfinity;
@@ -98,7 +98,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.3已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.4已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -115,6 +115,10 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     }
     private void OnTerritoryChanged(uint territory)
     {
+        EndCrystal("区域变化，放弃旧窗口控制");
+        crystalWasOccupied = false;
+        crystalSettleUntil = 0;
+        crystalDetail = "";
         nextLinkerRead = 0;
         linker = new(false, "", [], "区域变化后重新读取计时。");
         hints.Clear();
@@ -234,6 +238,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
                 if (entry.Hint.Kind == HintKind.Found) foundEvents++; else if (entry.Hint.Kind == HintKind.Direction) directionEvents++;
                 engine.HandleHint(entry.Hint, entry.Run, entry.Probe, entry.Time, now);
             }
+            if (crystal != null) PollCrystal(now);
             if (engine.Active && now >= nextHeartbeat)
             {
                 nextHeartbeat = now + 30;
@@ -303,25 +308,42 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
                 if (!CheckBocchiConfig(options.Controller, EntryIsland.North, out error) ||
                     !CheckBocchiConfig(options.Controller, EntryIsland.South, out error)) return false;
             }
+            if (entry && !NativeCrystalAvailable())
+            {
+                error = "游戏原生魔路交互接口未就绪，请检查当前客户端及 Dalamud 版本。";
+                return false;
+            }
+            if (!LifestreamCheck.Validate(needsCityTravel ? ReadLifestreamCapabilities() : default,
+                needsCityTravel, out _, out error))
+            {
+                if (entry) { dependenciesOk = false; dependenciesHaveWarning = false; dependencies = error; }
+                return false;
+            }
             if (needsCityTravel)
             {
-                if (TravelBusy) { error="Lifestream已有旅行任务，请先等它完成或停止后再启动。"; return false; }
-                _=Pi.GetIpcSubscriber<uint,byte,bool>("Lifestream.Teleport");
-                _=Pi.GetIpcSubscriber<uint,bool>("Lifestream.AethernetTeleportById");
+                var lsTravel = ReadTravelState();
+                if (!lsTravel.IsIdle)
+                {
+                    error = lsTravel.IsUnknown
+                        ? $"Lifestream 状态未知（{lsTravel.Detail}），请确认 Lifestream 正常运行后再启动。"
+                        : "Lifestream 已有旅行任务，请先等它完成或停止后再启动。";
+                    if (entry) { dependenciesOk = false; dependenciesHaveWarning = false; dependencies = error; }
+                    return false;
+                }
             }
         }
         catch (Exception ex) { error = "插件接口检查失败：" + ex.Message; return false; }
         var drChecks = DrModuleCheck.ProbeAll(options, entry,
             m => Pi.GetIpcSubscriber<string, bool?>("DailyRoutines.IsModuleEnabled").InvokeFunc(m));
         var drWarning = DrModuleCheck.FormatWarnings(drChecks);
-        if(entry)dependenciesHaveWarning = drWarning.Length > 0;
+        if (entry) dependenciesHaveWarning = drWarning.Length > 0;
         if (drWarning.Length > 0)
         {
             WriteLog("DEPS", $"前置检查(entry={entry}, dual={options.AfterPot == CompletionAction.SingleWorldDualIsland})：{drWarning}");
-            Log.Warning("{DrDependencyWarning}",drWarning);
+            Log.Warning("{DrDependencyWarning}", drWarning);
         }
         var navigation = options.Controller == TreasureController.Dynamic ? $"自主寻宝使用 {options.TreasureNavigation}。" : "";
-        error = islandName + "前置检查通过。vnavmesh 前往罐子任务，实际FATE出现后交接Bocchi。" + navigation +
+        error = islandName + "前置检查通过。vnavmesh 前往罐子任务，实际FATE出现后交接Bocchi。" + "岛内使用游戏原生魔路。" + navigation +
                 (drWarning.Length > 0 ? " 提示：" + drWarning : "");
         if(entry)
         {
@@ -435,18 +457,50 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             drLogTask = Task.Run(reader.Poll);
         }
     }
-    public bool TravelBusy
+    private static bool LifestreamLoaded() =>
+        Pi.InstalledPlugins.Any(p => p.IsLoaded && string.Equals(p.InternalName, "Lifestream", StringComparison.OrdinalIgnoreCase));
+
+    private static LifestreamCapabilities ReadLifestreamCapabilities() => new(
+        LifestreamLoaded(),
+        Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy").HasFunction,
+        Pi.GetIpcSubscriber<uint, byte, bool>("Lifestream.Teleport").HasFunction,
+        Pi.GetIpcSubscriber<uint, bool>("Lifestream.AethernetTeleportById").HasFunction);
+
+    private static TravelObservation ReadExternalTravel()
     {
-        get
+        try
         {
-            try
-            {
-                var ipc = Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
-                return ipc.HasFunction && ipc.InvokeFunc();
-            }
-            catch { return false; }
+            var ipc = Pi.GetIpcSubscriber<bool>("Lifestream.IsBusy");
+            if (ipc.HasFunction) return new(ipc.InvokeFunc() ? TravelState.Busy : TravelState.Idle);
+            return LifestreamCheck.WithoutBusyIpc(LifestreamLoaded());
+        }
+        catch (Exception ex)
+        {
+            return new(TravelState.Unknown, Detail: "外部旅行状态读取异常 " + ex.GetType().Name);
         }
     }
+
+    public TravelObservation ReadTravelState()
+    {
+        if (AutomationEngine.IsIsland(Client.TerritoryType))
+        {
+            if (crystal != null || CrystalMenuOpen())
+            {
+                crystalWasOccupied = true;
+                return new(TravelState.Busy, Detail: "魔路交互中");
+            }
+            if (crystalWasOccupied)
+            {
+                if (Conditions[ConditionFlag.OccupiedInEvent]) return new(TravelState.Busy, Detail: "等待魔路交互结束");
+                crystalWasOccupied = false;
+            }
+            if (Now < crystalSettleUntil) return new(TravelState.Busy, Detail: "等待魔路窗口收尾");
+        }
+        return ReadExternalTravel();
+    }
+
+    public bool TravelBusy => !ReadTravelState().IsIdle;
+
     public bool BeginCityTravel(out string error)
     {
         try
@@ -539,6 +593,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     }
     public unsafe void CancelTravel()
     {
+        if (AutomationEngine.IsIsland(Client.TerritoryType)) return;
         try
         {
             var abort = Pi.GetIpcSubscriber<object>("Lifestream.Abort");

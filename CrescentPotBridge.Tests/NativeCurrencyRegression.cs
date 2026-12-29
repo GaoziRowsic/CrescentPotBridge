@@ -384,10 +384,10 @@ static class NativeCurrencyRegression
             r2.Host.ShopCleanupReady=false;
             r2.Host.Game=r2.Host.Game with {ActiveFates=[1977]};
             var submitsBefore=r2.Host.ShopSubmits;
-            var teleportsBefore=r2.Host.Commands.Count(c=>c.StartsWith("/pdr ptp"));
+            var teleportsBefore=r2.Host.Commands.Count(c=>c.StartsWith("/pdr ptp"))+r2.Host.IslandCrystalCalls;
             for(var i=0;i<40;i++)r2.Step();
             check(r2.Engine.State==Phase.CurrencyPurchase && r2.Host.ShopSubmits==submitsBefore &&
-                r2.Host.Commands.Count(c=>c.StartsWith("/pdr ptp"))==teleportsBefore,
+                r2.Host.Commands.Count(c=>c.StartsWith("/pdr ptp"))+r2.Host.IslandCrystalCalls==teleportsBefore,
                 "incomplete cleanup allowed duplicate submit or island teleport");
             r2.Host.ShopForeignDialog=false;
             r2.Host.ShopCleanupReady=true;

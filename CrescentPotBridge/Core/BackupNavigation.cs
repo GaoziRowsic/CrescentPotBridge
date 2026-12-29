@@ -113,6 +113,7 @@ public sealed partial class AutomationEngine
         }
         if(backupTask!=null)
         {
+            if(!SafeReadTravelState().IsIdle)return true;
             backupTask=null;backupCancel?.Dispose();backupCancel=null;
             approvedRoute=path.ToArray();
             if(!host.FollowVnavPath(path)){approvedRoute=null;return false;}

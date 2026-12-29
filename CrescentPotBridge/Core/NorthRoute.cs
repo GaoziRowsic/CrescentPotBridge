@@ -50,7 +50,6 @@ public sealed partial class AutomationEngine
     private NorthOptions N => options.North;
     private NorthLeg leg;
     private Direction? sector;
-    private bool rerollIpcTried;
     private Vector3 intermediate;
     private int legRequests, refinements, badCampHints, windTries;
     private double legStart, northAction, nextCampRequest, promptUntil, landedSince;
@@ -88,7 +87,7 @@ public sealed partial class AutomationEngine
             else NorthProbe(now,"未确认分区，保留候选，改从实际位置按原方向和距离探测。");
             return true;
         }
-        rerollIpcTried=false;sector=hint.Direction;dynamicSearch.RestrictTo(hint.Direction);
+        sector=hint.Direction;dynamicSearch.RestrictTo(hint.Direction);
         intermediate=PotZones.Aetherytes[name];breadcrumbs.Clear();
         SetLeg(NorthLeg.Crystal,now,$"营地提示{Routes.DirectionName(hint.Direction)}，保留{dynamicSearch.Count}个原有续罐点，前往{name}。");
         return true;
@@ -97,26 +96,28 @@ public sealed partial class AutomationEngine
     {
         if(!DynamicReady(now,moving:true) || game.InCombat)return;
         if(now<northAction)return;
+        if(leg is NorthLeg.Wind or NorthLeg.WindReset or NorthLeg.Local && !SafeReadTravelState().IsIdle)return;
         var p=game.Position;
         switch(leg)
         {
             case NorthLeg.Camp:
-                if(NorthRoute.At(p,NorthRoute.Camp,48,10))
+                var campTravel=SafeReadTravelState();
+                if(NorthRoute.At(p,NorthRoute.Camp,48,10) && campTravel.IsIdle)
                 {
                     breadcrumbs.Clear();
                     NorthProbe(now,"已核对北部调查队营地，使用圣灵药确定续罐区域。",true);
                     return;
                 }
-                if(now<promptUntil)
+                if(now-legStart>=40)
+                {
+                    NorthProbe(now,$"未确认返回营地或等待旅行空闲超时（{DescribeTravelState(campTravel)}），不再重复返回，改从实际位置定位。");return;
+                }
+                if(campTravel.IsIdle && !NorthRoute.At(p,NorthRoute.Camp,48,10) && now<promptUntil)
                 {
                     if(host.ConfirmCamp())promptUntil=0;
                     return;
                 }
-                if(now-legStart>=40)
-                {
-                    NorthProbe(now,"未确认返回营地，不再重复返回，改从实际位置定位。");return;
-                }
-                if(legRequests>0 && now<nextCampRequest || legRequests>=2 || host.NavigationBusy || host.TravelBusy)return;
+                if(legRequests>0 && now<nextCampRequest || legRequests>=2 || host.NavigationBusy || !campTravel.IsIdle)return;
                 if(game.Mounted){host.Dismount();northAction=now+2;return;}
                 if(!host.NorthReady)return;
                 legRequests++;
@@ -126,8 +127,12 @@ public sealed partial class AutomationEngine
                 host.Notify($"续罐返回营地请求 {legRequests}/2，受理={accepted}，等待实际抵达。");
                 return;
             case NorthLeg.Crystal:
-                if(NorthRoute.At(p,intermediate,32,12))
+                var crystalName=NorthRoute.Crystal(sector!.Value)!;
+                var travel=SafeReadTravelState();
+                var hasTarget=IslandCrystals.TryFindTarget(NorthIsland,crystalName,out var targetCrystal);
+                if((hasTarget ? IslandCrystals.AtCrystalLanding(p,targetCrystal,32,12) : NorthRoute.At(p,intermediate,32,12)) && travel.IsIdle)
                 {
+                    ClearIslandCrystalWait("已确认北岛水晶落点");
                     breadcrumbs.Clear();
                     if(sector==Direction.West && N.UseWind)
                     {
@@ -139,13 +144,14 @@ public sealed partial class AutomationEngine
                 }
                 if(now-legStart>42)
                 {
-                    NorthProbe(now,"水晶传送未实际抵达，停止重复传送，保留该分区从实际位置探测。");return;
+                    ClearIslandCrystalWait($"北岛续罐前往{crystalName}超时");
+                    var diag=host.ReadIslandCrystalDiagnostic();
+                    NorthProbe(now,$"水晶传送未实际抵达或等待旅行空闲超时（{DescribeTravelState(travel)}），停止重复传送，保留该分区等待空闲后从实际位置探测"+(diag.Length>0?"（"+diag+"）":"")+"。");return;
                 }
-                if(!NorthRoute.At(p,NorthRoute.Camp,55,12) || host.TravelBusy)return;
-                if(!NorthRoute.At(p,NorthRoute.Camp,4.4f,5))
+                if(!IslandCrystals.InCampArea(NorthIsland,p,55,12) || !travel.IsIdle)return;
+                if(!host.NearIslandCrystal(NorthIsland,p))
                 {
-                    var outward=p-NorthRoute.Camp;outward.Y=0;
-                    var approach=NorthRoute.Camp+(outward.Length()>1?Vector3.Normalize(outward):Vector3.UnitX)*3.4f;
+                    var approach=IslandCrystals.ApproachPoint(p,IslandCrystals.NorthCamp,3.4f);
                     if(legRequests==0 && !GuardedMove(now,approach,precise:true))
                     {ResetSafeRoute();northAction=now+3;}
                     return;
@@ -153,10 +159,9 @@ public sealed partial class AutomationEngine
                 StopOwnNavigation();
                 if(game.Mounted){host.Dismount();northAction=now+2;return;}
                 if(legRequests>=2 || legRequests>0 && now-legStart<16 || host.NavigationBusy || !host.NorthReady)return;
-                var name=NorthRoute.Crystal(sector!.Value)!;
-                var sent=DispatchCrystal(name,ref rerollIpcTried);
+                var sent=DispatchCrystal(crystalName);
                 northAction=now+1;legRequests++;
-                host.Notify($"北岛续罐传送至{name}，请求{legRequests}/2，派发={sent}，等待实际抵达。");
+                host.Notify($"北岛续罐传送至{crystalName}，请求{legRequests}/2，派发={sent}，等待实际抵达。");
                 // The action gap is independent of how long the walk to the crystal took.
                 if(legRequests==1)legStart=now;
                 return;

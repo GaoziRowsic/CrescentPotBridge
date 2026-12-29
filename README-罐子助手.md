@@ -1,13 +1,10 @@
-# 新月岛罐子助手 v1.0.0.1（公开发布版）
+# 新月岛罐子助手 v1.0.0.4
 
-- **作者**：`Gaozi`
-- **内部名称**：`CrescentPotBridge`（兼容旧版配置）
-- **运行环境**：.NET 10（`net10.0-windows`）· Windows `x64` · Dalamud API `15`
-- **本版更新**：对 DR 模块的 `DailyRoutines.IsModuleEnabled` 状态检查改为“记录具体返回值（`false` / `null` / 异常）并放行启动”，同时保留核心命令、vnavmesh、Navex 与 Bocchi 防冲突拦截；运行期若 `/pdr ptp`、`/pdr leaveduty`、`/pdrfe` 等命令派发失败，在日志中明确记录命令注册状态与对应 DR 模块查询结果。完整保留 `v1.0.0.0` 的全部功能、UI、自动购买与全部 160 个宝箱点位。详见同目录 [RELEASE-NOTES-v1.0.0.1.md](RELEASE-NOTES-v1.0.0.1.md)。
+作者 **Gaozi** · 内部名称 `CrescentPotBridge` · Windows x64 · .NET 10 · 国服 Dalamud API 15
 
-### 安装与核对
+本版通过游戏魔路菜单传送。已在任一岛内或幻境村时，无需安装 Lifestream。从其他地点自动前往幻境村仍需 Lifestream。DR 继续负责进退岛等操作。请以 [当前前置说明](README.md) 和 [v1.0.0.4 更新说明](RELEASE-NOTES-v1.0.0.4.md) 为准。
 
-通过第三方插件库更新，或将 `v1.0.0.1` 正式包解压到独立目录，确保 `CrescentPotBridge.dll`、`CrescentPotBridge.json`、`OmenTools.dll`、`GuerrillaNtp.dll`、许可文件及 `images\icon.png` 完整在同一目录下；加载后核对作者为 `Gaozi`、版本为 `1.0.0.1`（输入 `/potbridge` 打开主窗口）。本次 Release 构建与 562 项全量离线测试日志见同目录 `validation.txt`。
+在游戏中输入 `/potbridge` 打开主窗口，核对版本号并点击“检查前置”。下方旧版记录中的传送方式和前置要求仅供查阅。
 
 ---
 

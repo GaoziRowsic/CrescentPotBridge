@@ -69,6 +69,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private int routeIndex;
     private string? linkerInstance;
     private bool exitRequested, waitingBattleStop, startupStopConfirmation, ownsTravel;
+    private double lastTickNow;
     public bool ExitRequested => exitRequested;
     private uint startupTerritory;
     private double stableSince = -1;
@@ -77,6 +78,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     public bool Start(GameSnapshot snapshot, RunOptions runOptions, double now)
     {
         if (Active) return false;
+        lastTickNow = now;
         if (!snapshot.LoggedIn || !snapshot.Ready || snapshot.Dead || snapshot.InCombat || snapshot.Casting || snapshot.Zoning)
             return Reject("请在角色存活、空闲且读图结束后启动。");
         if (runOptions.NeedsSafePlans && (!float.IsFinite(runOptions.AggroMargin) || runOptions.AggroMargin is <0 or >12 ||
@@ -137,6 +139,8 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         RecoveryCount=DeathsRecovered=ReviveRequestsIssued=0;suppressedApproachFate=0;recoveringExit=false;
         ResetEntrySession();
         ResetCurrencySession();
+        ClearIslandCrystalWait();
+        southLeg = SouthLeg.None;
         character = snapshot.CharacterId;
         game = snapshot;
         RunId++; ProbeId++;
@@ -159,12 +163,14 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
 
     public void Stop(double now, string reason = "已停止。")
     {
+        lastTickNow = now;
         RunId++; ProbeId++;
         Cleanup();
         Change(Phase.Idle, now, reason);
     }
     public void Fault(double now, string reason)
     {
+        lastTickNow = now;
         if (CanRecoverFault()) { BeginRecovery(now,reason); return; }
         RunId++; ProbeId++;
         Cleanup();
@@ -174,10 +180,12 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
 
     public void Tick(GameSnapshot snapshot, double now, long unixNow)
     {
+        lastTickNow = now;
         game = snapshot;
         currentUnix = unixNow;
         if (!Active) return;
         if (!snapshot.LoggedIn || snapshot.CharacterId != character) { Fault(now, "角色已退出或切换，任务已停止。"); return; }
+        if (snapshot.Zoning || !snapshot.Ready) southSettlingStableSince = -1;
         ObserveEnteringTransition(snapshot, now);
         if(snapshot.Ready && !snapshot.Zoning && snapshot.Territory==TargetIsland)
         {
@@ -201,7 +209,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (options.AutoRecoverNoTreasure && snapshot.Territory==Village && !snapshot.Zoning &&
             State is not (Phase.PreparingStartup or Phase.TravelingToCity or Phase.TravelingToVillage or Phase.Entering or Phase.Leaving or Phase.ReentryDelay or Phase.Recovering))
         {
-            CancelCurrencyPurchase();StopOwnNavigation();StopBattle();stableSince=-1;RunId++;ProbeId++;
+            CancelCurrencyPurchase();CancelOwnedTravel();StopOwnNavigation();StopBattle();stableSince=-1;RunId++;ProbeId++;
             Change(Phase.ReturningFromIsland,now,"检测到非助手计划的离岛，等待实际状态稳定后恢复；不计寻宝完成。");return;
         }
         if (snapshot.Dead)
@@ -332,10 +340,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 break;
             case Phase.Teleporting:
                 if (afterMovement == Phase.WaitingFate) { TickPotTeleport(now); break; }
-                if (snapshot.InCombat || snapshot.Casting) break;
-                if (now - stateAt >= 1 && (Vector3.Distance(snapshot.Position, PotZones.Aetherytes[teleport]) <= 35 ||
-                    afterMovement == Phase.WaitingFate && Vector3.Distance(snapshot.Position, Zone.Center(Side)) <= 8))
-                    Change(afterMovement, now, "已通过实际坐标确认传送抵达。");
+                TickRouteTeleport(now);
                 break;
             case Phase.Moving:
                 TickMovement(now);
@@ -400,6 +405,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 BeginAdaptiveSearch(now);
                 break;
             case Phase.PreparingExit:
+                if (!SafeReadTravelState().IsIdle) { nextAction = now + 3; break; }
                 if (snapshot.InCombat || snapshot.Casting || snapshot.HasTreasureStatus || host.NavigationBusy)
                 { nextAction = now + 10; break; }
                 if (now < nextAction) break;
@@ -535,7 +541,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     }
     private void TravelToPot(PotSide side, double now)
     {
-        StopBattle(); StopOwnNavigation();
+        StopBattle(); StopOwnNavigation(); CancelOwnedTravel();
         navigator = Navigator.Vnavmesh;
         treasureRoundAt=-1; Side = side; battleStarted = false; noFateAt = -1;
         approachFate = game.ActiveFates.FirstOrDefault(id => id == Zone.FateId(side)); approachMissingAt = -1;
@@ -561,7 +567,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (State == Phase.Teleporting && (potTeleportAttempts>0 && now-potTeleportLastRequest<8 || !host.CanIslandTeleport(out _))) return false;
         var missed = approachFate;
         approachFate = 0; approachMissingAt = -1;
-        StopOwnNavigation();
+        StopOwnNavigation(); CancelOwnedTravel();
         // Suppress the departed FATE's stale Linker Alive flag without claiming a reward.
         completedFate = missed; completedAtUnix = currentUnix;
         host.Notify($"途中罐子FATE {missed}已持续消失，尚未交接战斗且没有财宝状态；取消旧导航，重新读取下一罐计时，不计完成轮次。");
@@ -576,10 +582,13 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         var live = game.ActiveFates.FirstOrDefault(id => Zone.IsPot(id) && id != suppressedApproachFate);
         if (live != 0 && Zone.SideForFate(live) != Side) { TravelToPot(Zone.SideForFate(live), now); return; }
         if (Vector3.Distance(game.Position, Zone.Center(Side)) > 8)
-        { BeginMove(Zone.Center(Side), Phase.WaitingFate, now, $"前往{Routes.SideName(Side)}中心。"); return; }
+        {
+            if (!SafeReadTravelState().IsIdle) return;
+            BeginMove(Zone.Center(Side), Phase.WaitingFate, now, $"前往{Routes.SideName(Side)}中心。"); return;
+        }
         if (game.Mounted) { if (now >= nextAction) { host.Dismount(); nextAction = now + 2; } return; }
         if (live == 0) return;
-        if (host.NavigationBusy) return;
+        if (host.NavigationBusy || !SafeReadTravelState().IsIdle) return;
         // Settings may have changed since Start while we were waiting for the spawn.
         if (!host.CheckDependencies(options, false, false, out var dependencyError)) { Fault(now, dependencyError); return; }
         if (!host.CheckCombatOwnership(out var error)) { Fault(now, error); return; }
@@ -645,7 +654,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         if (Dynamic) { TickDynamicProbe(now); return; }
         if (!game.HasTreasureStatus) { FinishRound(now, "“指引财宝”已结束。"); return; }
-        if (game.InCombat || game.Casting || now < nextAction) return;
+        if (game.InCombat || game.Casting || now < nextAction || !SafeReadTravelState().IsIdle) return;
         if (game.Mounted) { host.Dismount(); nextAction = now + 1.5; return; }
         if (host.NavigationBusy) { StopOwnNavigation(); nextAction = now + .5; return; }
         ProbeId++; probeAt = now;
@@ -663,6 +672,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     }
     public void HandleHint(TreasureHint hint, long run, long probe, double observedAt, double now)
     {
+        lastTickNow = now;
         if (Dynamic) { HandleDynamicHint(hint,run,probe,observedAt,now); return; }
         if (hint.Kind is HintKind.SecondChance or HintKind.Expired or HintKind.Reward) return;
         if (!Active || run != RunId || game.Territory != Island || game.Zoning || observedAt < stateAt - .01) return;
@@ -686,7 +696,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private void TickRoute(double now)
     {
         if (!game.HasTreasureStatus) { FinishRound(now, "寻宝状态已结束。"); return; }
-        if (game.InCombat || game.Casting || now < nextAction) return;
+        if (game.InCombat || game.Casting || now < nextAction || !SafeReadTravelState().IsIdle) return;
         if (route == null) { Fault(now, "路线数据为空。"); return; }
         if (routeIndex >= route.Steps.Length)
         {
@@ -708,7 +718,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     }
     private void BeginOpening(double now)
     {
-        StopBattle(); StopOwnNavigation(); host.RestoreMarkers();
+        StopBattle(); StopOwnNavigation(); CancelOwnedTravel(); host.RestoreMarkers();
         treasureId = 0; actualCoffer = false; openAttempts = 0; nextAction = now + 1;
         openingOrigin = Dynamic ? dynamicProbeOrigin : game.Position;
         if(Dynamic){dynamicInteractionAt=dynamicFirstInteractionAt=dynamicRewardAt=-100;dynamicRewardObject=0;}
@@ -719,7 +729,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (Dynamic) { TickDynamicOpening(now); return; }
         if (Vector3.Distance(game.Position,openingOrigin) > 12)
         { Fault(now,"开箱过程中角色离开发现点，未将远离导致的对象消失计为开箱完成。"); return; }
-        if (game.InCombat || game.Casting || now < nextAction) return;
+        if (game.InCombat || game.Casting || now < nextAction || !SafeReadTravelState().IsIdle) return;
         if (game.Mounted) { host.Dismount(); nextAction = now + 1.5; return; }
         if (treasureId != 0 && !host.TreasureStillPresent(treasureId))
         {
@@ -748,18 +758,18 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     }
     private void BeginTeleport(string name, Phase after, double now)
     {
-        if (!PotZones.Aetherytes.ContainsKey(name)) { Fault(now, "未知传送点：" + name); return; }
+        if (!IslandCrystals.TryFindTarget(TargetIsland, name, out _)) { Fault(now, $"未知传送点或与当前区域{TargetIsland}不匹配：" + name); return; }
         StopOwnNavigation();
         if (game.InCombat || game.Casting) { Fault(now, "角色忙碌时未执行传送。"); return; }
         if (after == Phase.WaitingFate)
         {
-            teleport=name;afterMovement=after;campIpcTried=false;potTeleportAttempts=0;potTeleportLastRequest=-100;potTeleportReadySince=-1;
+            teleport=name;afterMovement=after;potTeleportAttempts=0;potTeleportLastRequest=-100;potTeleportReadySince=-1;
             ResetNorthPotTravel(now);
-            Change(Phase.Teleporting,now,$"准备传送到{name}，先等待进岛加载及动作状态稳定；命令派发后仍核对实际坐标。");return;
+            Change(Phase.Teleporting,now,$"准备传送到{name}，先等待进岛加载及动作状态稳定；受理后仍核对实际坐标。");return;
         }
-        if (!host.SendCommand("/pdr ptp " + name)) { Fault(now, "DR传送命令派发失败。"); return; }
         teleport = name; afterMovement = after;
-        Change(Phase.Teleporting, now, $"等待传送到{name}，需实际位置确认。");
+        ResetRouteTeleport(now);
+        Change(Phase.Teleporting, now, $"准备通过魔路传送到{name}，保留当前路线与倒计时，需实际位置确认。");
     }
     private void BeginMove(Vector3 point, Phase after, double now, string detail)
     {
@@ -773,7 +783,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     }
     private void StartMovement(double now)
     {
-        if (host.NavigationBusy || !host.NavigationReady(navigator)) { movementRetryAt = now + 1; return; }
+        if (host.NavigationBusy || !SafeReadTravelState().IsIdle || !host.NavigationReady(navigator)) { movementRetryAt = now + 1; return; }
         if (game.InCombat || game.Casting) return;
         if (!PrepareMovementMount(now,Vector3.Distance(game.Position,destination))) { movementRetryAt=now+.2;return; }
         ownsNavigation = host.Navigate(destination,navigator);
@@ -813,7 +823,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     }
     private void FinishRound(double now, string reason, bool forceExit = false)
     {
-        StopBattle(); StopOwnNavigation(); host.RestoreMarkers();
+        StopBattle(); StopOwnNavigation(); CancelOwnedTravel(); host.RestoreMarkers();
         roundReason = reason; nextAction = now + 4;
         completedFate = Zone.FateId(Side); completedAtUnix = currentUnix;
         var leave = forceExit || exitRequested;
@@ -1041,10 +1051,13 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         CancelOwnedTravel();
         StopOwnNavigation(); StopBattle(); host.RestoreMarkers(); route = null;
         entryRecoveryActive = recoveringTravel = false;
+        southLeg = SouthLeg.None;
         CleanupNorth();
     }
     private void Change(Phase state, double now, string detail, bool error = false)
     {
+        if (state != State && State is Phase.Teleporting or Phase.SearchingCandidates)
+            ClearIslandCrystalWait("离开传送或寻宝移动阶段");
         State = state; stateAt = now; Detail = detail; stableSince=-1;
         host.Notify($"[{Label(state)}] {detail}", error);
     }
@@ -1055,7 +1068,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         Phase.Choosing or Phase.WaitingFate => double.PositiveInfinity,
         Phase.EvaluatingWait or Phase.SearchingCandidates or Phase.TreasureBlocked or Phase.ReturningFromIsland or Phase.Recovering or Phase.Reviving or Phase.AbandoningTreasure => double.PositiveInfinity,
         Phase.Fighting => 1800, Phase.BocchiTreasure => options.ManualWaitSeconds, Phase.Moving => options.NavigationSeconds,
-        Phase.ManualDanger => options.ManualWaitSeconds, Phase.Teleporting => afterMovement == Phase.WaitingFate ? 180 : 60,
+        Phase.ManualDanger => options.ManualWaitSeconds, Phase.Teleporting => 180,
         Phase.Entering or Phase.Leaving => 120, Phase.ReentryDelay => options.ReentrySeconds + 60,
         Phase.PreparingStartup => 90, Phase.TravelingToCity or Phase.TravelingToVillage => 180,
         Phase.PreparingExit when recoveringExit => double.PositiveInfinity, Phase.PreparingExit or Phase.SettlingRound => 120, Phase.Opening => 90, _ => 120
