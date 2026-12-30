@@ -19,6 +19,9 @@ public sealed partial class AutomationEngine
     private bool dynamicContinuation, dynamicSecondChance;
     private double dynamicInteractionAt=-100, dynamicFirstInteractionAt=-100, dynamicRewardAt=-100;
     private ulong dynamicRewardObject;
+    private uint boundBoxBase;
+    private double dynamicCoinAt=-100, expiredAt;
+    private const double SecondChanceGrace=15;
     private readonly HashSet<ulong> dynamicOpenedObjects = [];
     public string TreasureDetail { get; private set; } = "尚未开始助手自主寻宝。";
     public int CandidateCount => dynamicSearch?.Count ?? 0;
@@ -123,29 +126,44 @@ public sealed partial class AutomationEngine
     }
     private void HandleDynamicHint(TreasureHint hint,long run,long probe,double observedAt,double now)
     {
-        if(!Active || run!=RunId || game.Territory!=TargetIsland || game.Zoning || observedAt<stateAt-.01 || now-observedAt>8)return;
-        if(hint.Kind==HintKind.Reward)
+        // Expiry and the following second chance can be queued in the same frame.
+        var earliest=State==Phase.AwaitingSecondChance ? expiredAt : stateAt;
+        if(!Active || run!=RunId || game.Territory!=TargetIsland || game.Zoning || observedAt<earliest-.01 || now-observedAt>8)return;
+        if(probe!=ProbeId)return;
+        if(hint.Kind is HintKind.Reward or HintKind.IslandReward)
         {
-            if(State==Phase.Opening && treasureId!=0 && actualCoffer && observedAt>=dynamicFirstInteractionAt && observedAt-dynamicInteractionAt<=12)
+            if(State==Phase.Opening && treasureId!=0 && actualCoffer && observedAt>=dynamicFirstInteractionAt &&
+                observedAt-dynamicInteractionAt<=12)
             {
                 dynamicRewardAt=observedAt;dynamicRewardObject=treasureId;
-                host.Notify("已收到本次宝箱交互后的本人奖励，继续核对宝箱及财宝状态。");
+                if(hint.Kind==HintKind.IslandReward)dynamicCoinAt=observedAt;
             }
             return;
         }
         if(hint.Kind==HintKind.Expired)
         {
-            if(dynamicSearch!=null && (State is Phase.SearchingCandidates or Phase.Probe or Phase.AwaitingHint or Phase.Opening))
-                Fault(now,"游戏提示已发现的财宝超时消失，已停止并留岛，未计为成功开箱。");
+            // The message contains no object ID. It must never expire a new probe
+            // while travelling/searching, or restart an existing grace period.
+            if(dynamicSearch!=null && (State==Phase.Opening || State==Phase.Moving && afterMovement==Phase.Opening))
+            {
+                StopOwnNavigation();
+                expiredAt=observedAt;
+                treasureId=dynamicRewardObject=0;boundBoxBase=0;actualCoffer=false;
+                dynamicContinuation=false;treasureNoBuffAt=-1;
+                TreasureDetail="已发现的财宝超时消失，不计开箱。先等15秒，期间收到续罐提示并确认状态即可继续。";
+                Change(Phase.AwaitingSecondChance,now,TreasureDetail);
+            }
             return;
         }
         if(hint.Kind==HintKind.SecondChance)
         {
-            if((State is Phase.Opening or Phase.AfterOpening) || dynamicContinuation && (State is Phase.Probe or Phase.AwaitingHint))
+            if((State is Phase.Opening or Phase.AfterOpening or Phase.AwaitingSecondChance) ||
+                State==Phase.Reviving && phaseBeforeDeath==Phase.AwaitingSecondChance ||
+                dynamicContinuation && (State is Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates))
             { dynamicSecondChance=true;host.Notify("收到本轮第二次机会事件，续罐搜索将使用当前副本的20个续罐点。"); }
             return;
         }
-        if(State!=Phase.AwaitingHint || probe!=ProbeId || observedAt<probeAt || dynamicSearch==null)return;
+        if(State!=Phase.AwaitingHint || observedAt<probeAt || dynamicSearch==null)return;
         // A moved character does not change the origin of this item's hint.
         carrotAttempts=0;
         if(hint.Kind==HintKind.Found) { dynamicContinuation=false;dynamicSecondChance=false;BeginOpening(now);return; }
@@ -325,25 +343,60 @@ public sealed partial class AutomationEngine
         TreasureDetail=$"自动恢复接近第{attempt+1}次：中转点{point}，候选仍保留{dynamicSearch.Count}个；实际到位后重新接近宝箱。";
         host.Notify(TreasureDetail);
     }
+    private void TickExpiredDiscovery(double now)
+    {
+        if(!DynamicReady(now,false) || host.NavigationBusy || !SafeReadTravelState().IsIdle)return;
+        if(game.HasTreasureStatus)
+        {
+            treasureNoBuffAt=-1;
+            if(!dynamicSecondChance && now-expiredAt<SecondChanceGrace)return;
+            if(!dynamicSecondChance)
+                host.Notify("没有收到第二次机会提示，但指引财宝仍在，按续罐候选重新探测，前箱不计成功。");
+            BeginDynamicSearch(now,true);
+            // A previously confirmed chest must not turn this expired discovery
+            // into a successful round if the new probe loses the status.
+            dynamicContinuation=false;
+            return;
+        }
+        if(treasureNoBuffAt<0)treasureNoBuffAt=now;
+        if(now-expiredAt<SecondChanceGrace || now-treasureNoBuffAt<3 ||
+            dynamicSecondChance && now-expiredAt<30)return;
+        Fault(now,"已发现的财宝消失，等待后仍无有效财宝状态，本次宝箱未计成功。");
+    }
     private void TickDynamicOpening(double now)
     {
         if(!DynamicReady(now,false) || now<nextAction)return;
         if(Vector3.Distance(game.Position,openingOrigin)>14)
         { Fault(now,"角色离开发现宝箱的位置，已停止，未把对象消失当成开箱。");return; }
-        var obj=host.ReadPotTreasure(openingOrigin,treasureId);
-        if(obj!=null && dynamicOpenedObjects.Contains(obj.Id))obj=null;
-        var rewardConfirmed=dynamicRewardObject!=0 && dynamicRewardObject==treasureId && actualCoffer && now-dynamicRewardAt<=15 &&
-            (obj==null || !obj.Targetable || !game.HasTreasureStatus || dynamicSecondChance);
-        if(obj is {ActualCoffer:true,Opened:true} && obj.Id==treasureId && actualCoffer || rewardConfirmed)
+        var obj=host.ReadPotTreasure(openingOrigin,treasureId,dynamicOpenedObjects);
+        if(obj!=null && (!obj.ActualCoffer || dynamicOpenedObjects.Contains(obj.Id) ||
+            !PotTreasureObject.Nearby(openingOrigin,obj.Position) ||
+            treasureId!=0 && (obj.Id!=treasureId || obj.BaseId!=boundBoxBase)))
+        {
+            StopOwnNavigation();nextAction=now+1;return;
+        }
+        var bound=treasureId!=0 && actualCoffer && PotTreasureObject.Allowed(true,boundBoxBase);
+        // Generic loot can come from DR opening a nearby copper/silver chest.
+        // A transient object unload alongside that receipt is insufficient.
+        var rewardConfirmed=bound && dynamicRewardObject==treasureId && now-dynamicRewardAt<=15 &&
+            (!game.HasTreasureStatus || dynamicSecondChance ||
+             now-dynamicCoinAt<=15 && (obj==null || !obj.Targetable));
+        var matchingLoot=bound && (obj?.Opened==true || obj==null && host.HasPotLootEvidence(treasureId));
+        if(matchingLoot || rewardConfirmed)
         {
             StopOwnNavigation();dynamicOpenedObjects.Add(treasureId);CoffersOpened++;openedThisRound++;
             dynamicContinuation=true;treasureNoBuffAt=-1;nextAction=now+3;
-            Change(Phase.AfterOpening,now,rewardConfirmed ? "已确认本次罐子宝箱交互后的本人奖励及状态变化，等待是否续罐。" : "已确认交互过的实际宝箱处于已开启状态，等待是否出现续罐。");return;
+            var proof=!rewardConfirmed ? "关联掉落" : dynamicSecondChance ? "本人奖励和续罐提示" :
+                !game.HasTreasureStatus ? "本人奖励和财宝状态结束" : "本岛钱币和专属箱状态变化";
+            TreasureDetail=$"已确认撒娇罐专属宝箱 {boundBoxBase}，依据为{proof}，等待是否续罐。";
+            Change(Phase.AfterOpening,now,TreasureDetail);return;
         }
-        if(PlannedTreasure && (obj==null || obj.Opened))ResetSafeRoute();
-        if(obj is {Opened:true})
-        { treasureId=0;nextAction=now+1;return; }
-        if(obj==null) { nextAction=now+1;return; }
+        if(obj==null || obj.Opened || !obj.Targetable)
+        {
+            StopOwnNavigation();nextAction=now+1;
+            TreasureDetail=bound ? "等待已交互的专属箱结算，普通奖励不单独计为成功。" : "等待专属箱加载，原地重扫，忽略普通箱。";
+            return;
+        }
         if(!SafeReadTravelState().IsIdle)return;
         if(Vector3.Distance(obj.Position,game.Position)>3 || Avoiding && !ClearAt(game.Position,now))
         {
@@ -364,14 +417,20 @@ public sealed partial class AutomationEngine
         StopOwnNavigation();
         if(host.NavigationBusy) { nextAction=now+1;return; }
         if(game.Mounted) { host.Dismount();nextAction=now+2;return; }
-        if(!obj.Targetable){nextAction=now+1;return;}
         if(openAttempts>=30){Fault(now,"宝箱交互30次仍未确认开启，已停止并留岛。");return;}
         var previousId=treasureId;var previousCoffer=actualCoffer;
+        var previousBase=boundBoxBase;var previousReward=dynamicRewardObject;
+        var previousRewardAt=dynamicRewardAt;var previousCoinAt=dynamicCoinAt;
         var previousInteraction=dynamicInteractionAt;var previousFirst=dynamicFirstInteractionAt;
-        treasureId=obj.Id;actualCoffer=obj.ActualCoffer;dynamicInteractionAt=now;
+        treasureId=obj.Id;boundBoxBase=obj.BaseId;actualCoffer=obj.ActualCoffer;dynamicInteractionAt=now;
         if(previousId!=obj.Id || dynamicFirstInteractionAt<0)dynamicFirstInteractionAt=now;
-        if(!host.InteractPotTreasure(obj.Id))
-        {treasureId=previousId;actualCoffer=previousCoffer;dynamicInteractionAt=previousInteraction;dynamicFirstInteractionAt=previousFirst;}
+        if(!host.InteractPotTreasure(obj.Id,obj.BaseId))
+        {
+            treasureId=previousId;boundBoxBase=previousBase;actualCoffer=previousCoffer;
+            dynamicInteractionAt=previousInteraction;dynamicFirstInteractionAt=previousFirst;
+            dynamicRewardObject=previousReward;dynamicRewardAt=previousRewardAt;dynamicCoinAt=previousCoinAt;
+        }
+        else TreasureDetail=$"已请求开启撒娇罐专属箱 {boundBoxBase}，等待核验。";
         openAttempts++;nextAction=now+2;
     }
     private void TickDynamicAfterOpening(double now)

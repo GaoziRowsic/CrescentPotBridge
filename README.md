@@ -1,12 +1,12 @@
 # 新月岛罐子助手 · CrescentPotBridge
 
-作者 **Gaozi** · v1.0.0.5 · 国服 Dalamud API 15
+作者 **Gaozi** · v1.0.0.6 · 国服 Dalamud API 15
 
 自动参与新月岛魔法罐 FATE、寻找首箱及续罐，支持固定岛循环、南北岛轮换、计时预测、自动复活和岛内钱币兑换。
 
 ## 本版更新
 
-详见 [v1.0.0.5 发布说明](RELEASE-NOTES-v1.0.0.5.md)。
+详见 [v1.0.0.6 更新说明](RELEASE-NOTES-v1.0.0.6.md)。
 
 ## 安装
 

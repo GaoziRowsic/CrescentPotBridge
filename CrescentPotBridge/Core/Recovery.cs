@@ -53,7 +53,7 @@ public sealed partial class AutomationEngine
         Active && options.AutoRecoverNoTreasure && game.LoggedIn && game.CharacterId==character && !game.Dead &&
         game.Territory==TargetIsland && !game.HasTreasureStatus &&
         (State is Phase.Teleporting or Phase.Moving or Phase.WaitingFate or Phase.Fighting or Phase.Settling or
-            Phase.BocchiTreasure or Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening ||
+            Phase.BocchiTreasure or Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening or Phase.AwaitingSecondChance ||
             (State is Phase.PreparingExit or Phase.Leaving) && (recoveringExit || adaptiveExit));
 
     private void BeginRecovery(double now,string reason)
@@ -200,7 +200,9 @@ public sealed partial class AutomationEngine
         if(Dynamic && dynamicSearch!=null)
         {
             var paused=now-deathAt;dynamicStageAt+=paused;
-            if(dynamicRewardObject!=0)dynamicRewardAt+=paused;
+            if(phaseBeforeDeath==Phase.AwaitingSecondChance)
+            { Change(Phase.AwaitingSecondChance,now,"复活后继续核对是否有第二次机会，已消失宝箱不计成功。");return; }
+            dynamicRewardObject=0;dynamicRewardAt=dynamicCoinAt=-100;
         }
         if(game.HasTreasureStatus)
         {

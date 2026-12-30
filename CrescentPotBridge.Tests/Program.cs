@@ -1499,7 +1499,7 @@ Test("explicit vnavmesh choice routes the entire treasure through vnavmesh",()=>
 });
 Test("Navex handles the last few metres to an actual coffer before interaction",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));var target=r.Host.Game.Position+new Vector3(6,0,0);
-    r.Host.PotObject=new(999,target,true,false,true);r.Step(2);
+    r.Host.PotObject=new(999,target,2014742u, true,false,true);r.Step(2);
     Check(r.Host.Moves.Last()==target && r.Host.MoveEngines.Last()==Navigator.Navex && r.Host.DynamicInteractions==0,"skipped coffer approach");
     SelfOpen(r);Check(r.Host.StopEngines.Last()==Navigator.Navex && r.Engine.CoffersOpened==1,"coffer approach did not stop");
 });
@@ -1646,18 +1646,18 @@ Test("self treasure object disappearance after interaction is not success eviden
     Check(r.Engine.CoffersOpened==0 && r.Engine.State==Phase.Opening,"vanished object counted as opened");
 });
 Test("self treasure a preopened object which was not interacted with is not this run's success",()=>{
-    var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.PotObject=new(999,r.Host.Game.Position,true,true,false);r.Step(10);
+    var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.PotObject=new(999,r.Host.Game.Position,2014742u, true,true,false);r.Step(10);
     Check(r.Engine.CoffersOpened==0,"already open unrelated object counted");
 });
 Test("self treasure reveal interaction alone cannot count as an actual coffer",()=>{
-    var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.PotObject=new(999,r.Host.Game.Position,false,false,true);r.Step(10);
+    var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.PotObject=new(999,r.Host.Game.Position,2014742u, false,false,true);r.Step(10);
     Check(r.Engine.CoffersOpened==0,"reveal-only interaction counted");
-    r.Host.PotObject=new(1000,r.Host.Game.Position,true,false,true);r.Until(Phase.AfterOpening);
+    r.Host.PotObject=new(1000,r.Host.Game.Position,2014742u, true,false,true);r.Until(Phase.AfterOpening);
     Check(r.Engine.CoffersOpened==1,"reveal-to-real-coffer transition failed");
 });
 Test("self treasure discovery allows approaching a nearby chest before interacting",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));var p=r.Host.Game.Position;
-    r.Host.PotObject=new(999,p+new Vector3(6,0,0),true,false,true);var moves=r.Host.Moves.Count;r.Until(Phase.AfterOpening);
+    r.Host.PotObject=new(999,p+new Vector3(6,0,0),2014742u, true,false,true);var moves=r.Host.Moves.Count;r.Until(Phase.AfterOpening);
     Check(r.Host.Moves.Count>moves && r.Engine.CoffersOpened==1,"found chest beyond interaction distance was not approached");
 });
 Test("self treasure player leaving the found origin never counts object disappearance",()=>{
@@ -1689,7 +1689,7 @@ Test("self treasure two successive rerolls use twenty points on both islands and
             SolveSelf(r,PotPoints.For(r.Host.Game.Territory,PotSide.Reroll)[i*3]);
             Check(r.Host.Moves.Count>beforeReroll && r.Host.MoveEngines.Skip(beforeTreasure).All(n=>n==Navigator.Navex),"reroll used the wrong navigator");
             // Give each real coffer a distinct game ID.
-            r.Host.PotObject=new((ulong)(200+i),r.Host.Game.Position,true,false,true);
+            r.Host.PotObject=new((ulong)(200+i),r.Host.Game.Position,2014742u, true,false,true);
             SelfOpen(r,i==0);
             Check(!r.Host.Commands.Contains("/pdr leaveduty"),"left before final continuation complete");
         }
@@ -1702,7 +1702,7 @@ Test("self treasure manual exit request waits through active search opening and 
     Check(!r.Host.Commands.Contains("/pdr leaveduty"),"search interrupted by queued exit");
     r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
     Check(!r.Host.Commands.Contains("/pdr leaveduty"),"continuation interrupted");
-    r.Host.PotObject=null;r.Hint(new(HintKind.Found));r.Host.PotObject=new(222,r.Host.Game.Position,true,false,true);SelfOpen(r);
+    r.Host.PotObject=null;r.Hint(new(HintKind.Found));r.Host.PotObject=new(222,r.Host.Game.Position,2014742u, true,false,true);SelfOpen(r);
     r.Until(Phase.Completed);
     Check(r.Host.Commands.Count(c=>c=="/pdr leaveduty")==1 && r.Engine.CoffersOpened==2,"queued exit did not finish correctly");
 });
@@ -1756,9 +1756,11 @@ Test("self treasure request spacing respects the native item cooldown",()=>{
     r.Until(Phase.AwaitingHint);var nextUses=r.Host.ItemUses;r.Step(2);
     Check(r.Host.ItemUses==nextUses,"item retried before reply timeout");
 });
-Test("self treasure discovered coffer expiry stops without acknowledging success",()=>{
+Test("self treasure expired coffer waits before stopping without a buff when recovery is off",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.AutoOpenPot=false;r.Step(3);
     r.Hint(new(HintKind.Expired));
+    Check(r.Engine.State==Phase.AwaitingSecondChance && r.Engine.CoffersOpened==0,"no expiry grace");
+    r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step();r.Step(15);
     Check(r.Engine.State==Phase.Faulted && r.Engine.CoffersOpened==0 && !r.Host.Commands.Contains("/pdr leaveduty"),"expired chest treated as opened");
 });
 Test("legacy route mode ignores new second-chance and expiry events",()=>{
@@ -1967,7 +1969,7 @@ Test("death during a continuation retains the twenty-point pool and already open
 });
 Test("death after discovering a chest returns to its known location rather than counting a reward",()=>{
     var r=ReadyResilient(EntryIsland.North);r.Hint(new(HintKind.Found));var original=r.Host.Game.Position;
-    r.Host.PotObject=new(555,original,true,false,true);ReviveSelf(r);r.Until(Phase.Opening);
+    r.Host.PotObject=new(555,original,2014742u, true,false,true);ReviveSelf(r);r.Until(Phase.Opening);
     Check(r.Host.MoveEngines.Last()==Navigator.Navex && r.Host.StopEngines.Last()==Navigator.Navex,"revival used wrong navigator");
     Check(Vector3.Distance(r.Host.Game.Position,original)<4 && r.Engine.CoffersOpened==0,"death counted a chest or abandoned discovery location");
     SelfOpen(r);Check(r.Engine.CoffersOpened==1,"returned discovery could not be opened");
@@ -2036,7 +2038,7 @@ Test("local reward classifier accepts own system receipts but rejects chat and o
 });
 Test("event-object coffer with fresh own rewards and lost buff confirms opening without a Treasure flag",()=>{
     var r=ReadySelf(EntryIsland.North);r.Hint(new(HintKind.Found));r.Host.AutoOpenPot=false;
-    r.Host.PotObject=new(1073752458,r.Host.Game.Position,true,false,true);r.Step(2);
+    r.Host.PotObject=new(1073752458,r.Host.Game.Position,2014742u, true,false,true);r.Step(2);
     Check(r.Host.DynamicInteractions>0 && r.Engine.CoffersOpened==0,"interaction alone was counted");
     r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step();
     r.Hint(new(HintKind.Reward));r.Until(Phase.AfterOpening);r.Until(Phase.EvaluatingWait);
@@ -2047,9 +2049,9 @@ Test("reward before any interaction does not confirm a chest",()=>{
     r.Host.MissingPot=true;r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step(15);
     Check(r.Engine.CoffersOpened==0 && r.Engine.State==Phase.Opening,"unrelated earlier reward counted");
 });
-Test("event reward with continuing treasure status requires coffer transition or second chance",()=>{
+Test("island coin receipt with continuing treasure status requires coffer transition or second chance",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.AutoOpenPot=false;r.Step(2);
-    r.Hint(new(HintKind.Reward));r.Step();
+    r.Hint(new(HintKind.IslandReward));r.Step();
     Check(r.Engine.CoffersOpened==0,"reward without any transition counted immediately");
     r.Host.MissingPot=true;r.Step();r.Until(Phase.AfterOpening);
     Check(r.Engine.CoffersOpened==1,"reward plus disappearance did not confirm EventObj");
@@ -2454,7 +2456,7 @@ Test("approach guarded coffer from a safe edge and verify actual interaction",()
     var r=ReadySelf(EntryIsland.North);
     r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Until(Phase.AwaitingHint);
     var p=r.Host.Game.Position+Vector3.UnitX*8;
-    r.Host.PotObject=new(101,p,true,false,true);
+    r.Host.PotObject=new(101,p,2014742u, true,false,true);
     r.Host.Zones.Add(new(p+Vector3.UnitX*9,10));
     r.Hint(new(HintKind.Found));r.Step();
     Check(r.Host.PlansCreated==1 && r.Host.ActivePlan==0 && r.Host.DynamicInteractions==1,"unsafe coffer request");
@@ -2467,7 +2469,7 @@ Test("guarded coffer never gets blind navigation while blocked",()=>{
     var r=ReadySelf(EntryIsland.North);
     r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Until(Phase.AwaitingHint);
     var p=r.Host.Game.Position+Vector3.UnitX*7;
-    r.Host.PotObject=new(101,p,true,false,true);r.Host.Zones.Add(new(p,5));
+    r.Host.PotObject=new(101,p,2014742u, true,false,true);r.Host.Zones.Add(new(p,5));
     var moves=r.Host.Moves.Count;
     r.Hint(new(HintKind.Found));r.Step();r.Step(20);
     Check(r.Host.Moves.Count==moves && r.Host.DynamicInteractions==1 && r.Engine.State==Phase.Opening,"unsafe opening");
@@ -2627,7 +2629,7 @@ Test($"north reroll solves original point via camp {truth} backup={backup}",()=>
     Check(r.Host.IslandCrystalTargets.Count(t=>t==NorthRoute.Crystal(side))==1 && !r.Host.Commands.Any(c=>c.StartsWith("/pdr ptp")),"wrong crystal");
     SolveSelf(r,truth);
     Check(Vector3.Distance(r.Host.Game.Position,truth)<9,"wrong arrival");
-    r.Host.PotObject=new(101,r.Host.Game.Position,true,false,true);
+    r.Host.PotObject=new(101,r.Host.Game.Position,2014742u, true,false,true);
     SelfOpen(r);Check(r.Engine.CoffersOpened==2 && r.Host.Camps==1,"wrong coffer count");
 });
 Test("camp failure falls back at actual position after two requests",()=>{
@@ -2680,7 +2682,7 @@ Rig NorthNinja(bool success=true)
 Test("ninja verifies hide and restores supplied job after coffer",()=>{
     var r=NorthNinja();
     Check(r.Host.Job==new JobState(2,30,true) && r.Host.Hides==1,"hide not confirmed");
-    r.Hint(new(HintKind.Found));r.Host.PotObject=new(101,r.Host.Game.Position,true,false,true);
+    r.Hint(new(HintKind.Found));r.Host.PotObject=new(101,r.Host.Game.Position,2014742u, true,false,true);
     SelfOpen(r);r.Step();r.Step(3);
     Check(r.Host.Job.Job==22 && r.Host.Swaps==2,"lost original");
 });
@@ -2835,7 +2837,7 @@ Test($"south second chance via cave resolves {point}",()=>{
     Check(r.Host.IslandCrystalTargets.Count==(expected==null?0:1) &&
         (expected==null || r.Host.IslandCrystalTargets.Contains(expected)) &&
         !r.Host.Commands.Any(s=>s.StartsWith("/pdr ptp ")) && r.Host.Camps==1,"route repeated or used DR ptp");
-    r.Host.PotObject=new(222,r.Host.Game.Position,true,false,true);SelfOpen(r);
+    r.Host.PotObject=new(222,r.Host.Game.Position,2014742u, true,false,true);SelfOpen(r);
     Check(r.Engine.CoffersOpened==2 && r.Host.BackupCalls==0,"did not open");
 });
 Test("south cave missing landing probes actual camp after bounded requests",()=>{
@@ -2923,7 +2925,7 @@ Test("unstable crowd row cannot cause an early trip",()=>{
 Test("backup on approach to actual treasure object",()=>{
     var r=WithBackup();r.Host.PathFor=p=>[];
     r.Hint(new(HintKind.Found));
-    r.Host.PotObject=new(777,r.Host.Game.Position+5*Vector3.UnitX,true,false,true);
+    r.Host.PotObject=new(777,r.Host.Game.Position+5*Vector3.UnitX,2014742u, true,false,true);
     SelfOpen(r);
     Check(r.Engine.CoffersOpened==1 && r.Host.BackupCalls==1,"opening not backed up");
 });
@@ -2952,7 +2954,7 @@ Test("two south continuations use fresh origins and no stale object",()=>{
         if(i>0){r.Host.PotObject=null;r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);}
         Check(r.Host.Game.Position==Routes.Aetherytes[SouthRoute.Cave] && r.Engine.CandidateCount==20,"stale search");
         SolveSelf(r,PotPoints.For(1252,PotSide.Reroll)[i]);
-        r.Host.PotObject=new((ulong)(777+i),r.Host.Game.Position,true,false,true);SelfOpen(r,i==0);
+        r.Host.PotObject=new((ulong)(777+i),r.Host.Game.Position,2014742u, true,false,true);SelfOpen(r,i==0);
     }
     Check(r.Host.Camps==2 && r.Engine.CoffersOpened==3,"multiple returns");
 });
@@ -3260,7 +3262,7 @@ Test("north first chest uses avoidance and combat escape without reroll camp, wi
     r.Host.Game=r.Host.Game with {InCombat=false};
     r.Host.Zones.Clear();
     SolveSelf(r,truth);
-    r.Host.PotObject=new(301,r.Host.Game.Position,true,false,true);
+    r.Host.PotObject=new(301,r.Host.Game.Position,2014742u, true,false,true);
     SelfOpen(r);
     Check(r.Engine.CoffersOpened==1 && r.Host.Camps==0 && r.Host.Swaps==0,"first chest failed to finish after escape");
 });
@@ -3357,7 +3359,7 @@ Test("combined north avoidance, escape, dual-nav, death/revive never reset whole
     Check(r.Engine.DeathsRecovered==1 && r.Engine.State==Phase.AwaitingHint,"revive failed during combined north scenario");
     // Open first chest and enter reroll -> spend remaining budget past 600s total.
     r.Hint(new(HintKind.Found));
-    r.Host.PotObject=new(404,r.Host.Game.Position,true,false,true);
+    r.Host.PotObject=new(404,r.Host.Game.Position,2014742u, true,false,true);
     SelfOpen(r,true);
     r.Hint(new(HintKind.SecondChance));
     r.Until(Phase.AwaitingHint);
@@ -4652,7 +4654,7 @@ Test("audit external travel during coffer approach", () =>
 {
     var r = ReadySelf();
     r.Hint(new(HintKind.Found));
-    r.Host.PotObject = new(102, r.Host.Game.Position + Vector3.UnitX * 6, true, false, true);
+    r.Host.PotObject = new(102, r.Host.Game.Position + Vector3.UnitX * 6, 2014742u, true, false, true);
     Check(r.Engine.State == Phase.Opening, "setup: no opening");
     var moves = r.Host.Moves.Count;
     r.Host.TravelBusyValue = true;
@@ -4892,6 +4894,137 @@ Test("death combat zoning buff1531 stop external takeover and 600s deadline are 
     var stopsExt = rExt.Host.NavStops;
     rExt.Step(15);
     Check(rExt.Host.NavStops == stopsExt && rExt.Host.IslandCrystalCalls == 0, "stopped external navigation during crystal approach");
+});
+Test("both islands select only the three EventObj pot bases ahead of nearer copper and silver",()=>{
+    var p=new Vector3(712,69,271);
+    var copper=new PotTreasureObject(11,p,2019,false,false,true);
+    var silver=copper with {Id=12,BaseId=2007};
+    foreach(var b in new uint[]{2014741,2014742,2014743})
+    {
+        var pot=new PotTreasureObject(13,p+6*Vector3.UnitZ,b,true,false,true);
+        var scan=new[]{copper,silver,copper with {BaseId=b},silver with {IsEventObject=true},pot};
+        Check(PotTreasureObject.Select(scan,p,0)==pot,"wrong box selected");
+        Check(PotTreasureObject.Select(scan,p,copper.Id)==null,"preferred ordinary box accepted");
+        Check(PotTreasureObject.Select(scan,p,0,new HashSet<ulong>{13})==null,"opened pot reused");
+        foreach(var island in new[]{EntryIsland.North,EntryIsland.South})
+        {
+            var r=ReadySelf(island);r.Hint(new(HintKind.Found));
+            r.Host.PotObject=pot with {Position=r.Host.Game.Position};
+            SelfOpen(r);
+            Check(r.Engine.CoffersOpened==1 && r.Host.DynamicInteractions==1,"valid island pot failed");
+        }
+    }
+});
+Test("pot selection rejects unknown base, unloaded, untargetable and wrong floor",()=>{
+    var p=Vector3.Zero;
+    var pot=new PotTreasureObject(9,p,2014741,true,false,true);
+    Check(PotTreasureObject.Select([pot with {BaseId=2014744},pot with {Id=0},pot with {Targetable=false},
+        pot with {Position=Vector3.UnitY*6.1f},pot with {Position=Vector3.UnitX*12.1f},pot with {Opened=true}],p,0)==null,"invalid scan accepted");
+    Check(PotTreasureObject.Select([pot],p,888)==null,"lost bound target silently replaced");
+});
+Test("ordinary DR box reward never starts camp return while actual pot loads",()=>{
+    var r=ReadyResilient(EntryIsland.North);r.Hint(new(HintKind.Found));
+    var p=r.Host.Game.Position;var moves=r.Host.Moves.Count;
+    r.Host.PotObject=new(11,p,2019,false,false,true);
+    r.Step(2);r.Hint(new(HintKind.Reward));
+    r.Host.PotObject=r.Host.PotObject with {Opened=true};r.Step(2);r.Step(16);
+    Check(r.Engine.State==Phase.Opening && r.Engine.CoffersOpened==0 && r.Host.DynamicInteractions==0 &&
+        r.Host.Camps==0 && r.Host.Moves.Count==moves && r.Engine.CandidateCount!=20,"ordinary chest hijacked search");
+    r.Host.PotObject=new(12,p,2014743,true,false,true);SelfOpen(r);
+    Check(r.Engine.CoffersOpened==1 && r.Host.DynamicInteractions==1,"delayed real chest missed");
+});
+Test("coin classification is island specific and excludes normal loot and gil",()=>{
+    Check(PotReward.IsIslandCoin(1252,"获得了100枚十二城邦银币。") && PotReward.IsIslandCoin(1252,"获得了十二城邦金币") &&
+        PotReward.IsIslandCoin(1346,"获得了160枚十二城邦白金币。") && PotReward.IsIslandCoin(1346,"获得了十二城邦白银币") &&
+        !PotReward.IsIslandCoin(1252,"获得了十二城邦白银币") && !PotReward.IsIslandCoin(1346,"获得了1,000金币。") &&
+        !PotReward.IsIslandCoin(1346,"获得了魔晶石"),"wrong reward class");
+});
+Test("ordinary reward plus pot temporarily disappearing cannot acknowledge a chest",()=>{
+    var r=ReadySelf();r.Hint(new(HintKind.Found));r.Host.AutoOpenPot=false;r.Step(2);
+    r.Hint(new(HintKind.Reward));r.Host.MissingPot=true;r.Step(3);
+    Check(r.Engine.CoffersOpened==0 && r.Engine.State==Phase.Opening,"unattributed receipt plus unload counted");
+    r.Hint(new(HintKind.SecondChance));r.Step();
+    Check(r.Engine.CoffersOpened==1,"real second chance did not corroborate receipt");
+});
+Test("only the same pot id and base can provide opened or loot evidence",()=>{
+    var r=ReadySelf();r.Host.AutoOpenPot=false;r.Hint(new(HintKind.Found));r.Step(2);
+    var obj=r.Host.PotObject!;
+    r.Host.PotObject=obj with {Opened=true,BaseId=2019,IsEventObject=false};r.Step(2);
+    r.Host.PotObject=obj with {Opened=true,BaseId=2014741};r.Step(2);
+    r.Host.PotObject=obj with {Opened=true,Id=999};r.Step(2);
+    r.Host.MissingPot=true;r.Host.LootId=999;r.Step(2);
+    Check(r.Engine.CoffersOpened==0,"foreign opened or loot evidence");
+    r.Host.LootId=obj.Id;r.Step(2);
+    Check(r.Engine.CoffersOpened==1,"matching native loot not recognized");
+});
+Test("failed interaction discards concurrent reward and old probe receipts cannot validate a later request",()=>{
+    var r=ReadySelf();r.Host.AutoOpenPot=false;r.Host.InteractionAccepted=false;
+    r.Hint(new(HintKind.Found));r.Host.OnPotInteraction=()=>r.Hint(new(HintKind.IslandReward));r.Step(2);
+    r.Host.OnPotInteraction=null;r.Host.InteractionAccepted=true;r.Step(2);
+    r.Engine.HandleHint(new(HintKind.IslandReward),r.Engine.RunId,r.Engine.ProbeId-1,r.Time,r.Time);
+    r.Host.MissingPot=true;r.Step(2);
+    Check(r.Engine.CoffersOpened==0 && r.Engine.State==Phase.Opening,"rejected or stale receipt leaked");
+});
+Test("expired first box then second chance after eight seconds resumes north camp with zero opens",()=>{
+    var r=new Rig();r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073]};
+    r.Start(SelfTreasure(EntryIsland.North) with {Northern=new(),TreasureRoundSeconds=600,AutoRecoverNoTreasure=true});
+    r.Until(Phase.Fighting);r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
+    r.Until(Phase.AwaitingHint);r.Hint(new(HintKind.Found));r.Host.MissingPot=true;r.Step(60);
+    r.Hint(new(HintKind.Expired));r.Step(8);
+    Check(r.Engine.State==Phase.AwaitingSecondChance && r.Host.Camps==0 && r.Engine.CoffersOpened==0,"early camp, stop or count");
+    r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
+    Check(r.Engine.CandidateCount==20 && r.Host.Camps==1 && r.Engine.CoffersOpened==0 && r.Engine.RoundsCompleted==0,"north reroll lost");
+});
+Test("expiry grace on south island accepts late status and goes to camp once",()=>{
+    var r=new Rig();r.Start(SelfTreasure() with {SouthReturnToCamp=true});
+    r.Until(Phase.Fighting);r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
+    r.Until(Phase.AwaitingHint);r.Hint(new(HintKind.Found));r.Hint(new(HintKind.Expired));
+    r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step(8);r.Hint(new(HintKind.SecondChance));r.Step(10);
+    Check(r.Engine.State==Phase.AwaitingSecondChance && r.Host.Camps==0,"ignored delayed status");
+    r.Host.Game=r.Host.Game with {HasTreasureStatus=true};r.Until(Phase.AwaitingHint);
+    Check(r.Engine.CandidateCount==20 && r.Host.Camps==1 && r.Engine.CoffersOpened==0,"south reroll missed");
+});
+Test("orphan expiry in fresh probe and duplicate expiry cannot stop search or extend grace",()=>{
+    var r=ReadySelf();r.Hint(new(HintKind.Expired));
+    Check(r.Engine.State==Phase.AwaitingHint,"orphan expiry stopped probe");
+    r.Hint(new(HintKind.Found));r.Hint(new(HintKind.Expired));r.Step(14);r.Hint(new(HintKind.Expired));r.Step(2);
+    Check(r.Engine.State==Phase.Probe && r.Engine.CandidateCount==20 && r.Engine.CoffersOpened==0,"duplicate reset grace or buff wasted");
+    r.Until(Phase.AwaitingHint);r.Hint(new(HintKind.Expired));
+    Check(r.Engine.State==Phase.AwaitingHint,"late previous expiry interrupted new probe");
+});
+Test("expired discovery with status gone enters enabled recovery without false success",()=>{
+    var r=ReadyResilient();r.Hint(new(HintKind.Found));r.Hint(new(HintKind.Expired));
+    r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step();r.Step(15);
+    Check(r.Engine.State==Phase.Recovering && r.Engine.CoffersOpened==0 && r.Engine.RoundsCompleted==0,"lost status did not recover");
+});
+Test("expiry grace obeys original deadline and user stop",()=>{
+    var r=TimedTreasure(60);r.Hint(new(HintKind.Found));r.Host.MissingPot=true;r.Step(46);
+    r.Hint(new(HintKind.Expired));r.Step(14);
+    Check(r.Engine.State==Phase.AbandoningTreasure && r.Engine.CoffersOpened==0,"deadline reset");
+    var s=ReadySelf();s.Hint(new(HintKind.Found));s.Hint(new(HintKind.Expired));s.Engine.Stop(s.Time);
+    s.Hint(new(HintKind.SecondChance));s.Step(40);
+    Check(s.Engine.State==Phase.Idle && s.Host.Camps==0 && s.Host.DynamicInteractions==0,"stopped run resumed");
+});
+Test("expired continuation preserves earlier box count and does not finish on status loss",()=>{
+    var r=ReadyResilient();r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Hint(new(HintKind.SecondChance));
+    r.Until(Phase.AwaitingHint);r.Hint(new(HintKind.Found));r.Hint(new(HintKind.Expired));
+    r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
+    r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step();r.Step(31);
+    Check(r.Engine.CoffersOpened==1 && r.Engine.RoundsCompleted==0 && r.Engine.State==Phase.Recovering,"expired reroll promoted to success");
+});
+Test("expiry and second chance queued between two updates are processed in event order",()=>{
+    var r=ReadyResilient();r.Hint(new(HintKind.Found));
+    var t=r.Time;r.Time+=.1;
+    r.Engine.HandleHint(new(HintKind.Expired),r.Engine.RunId,r.Engine.ProbeId,t+.01,r.Time);
+    r.Engine.HandleHint(new(HintKind.SecondChance),r.Engine.RunId,r.Engine.ProbeId,t+.02,r.Time);
+    r.Step(.1);
+    Check(r.Engine.State==Phase.Probe && r.Engine.CandidateCount==20 && r.Engine.CoffersOpened==0,"same-frame continuation dropped");
+});
+Test("revive within expiry grace does not navigate back to expired treasure",()=>{
+    var r=ReadyResilient(EntryIsland.North);r.Hint(new(HintKind.Found));r.Hint(new(HintKind.Expired));
+    var moves=r.Host.Moves.Count;
+    ReviveSelf(r);r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
+    Check(r.Host.Moves.Count==moves && r.Engine.CandidateCount==20 && r.Engine.CoffersOpened==0,"revival chased obsolete chest");
 });
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
@@ -5222,11 +5355,15 @@ sealed class FakeHost : IAutomationHost
     public bool AutoOpenPot=true,MissingPot;
     public int DynamicInteractions;
     public Action? OnPotInteraction;
-    public PotTreasureObject? ReadPotTreasure(Vector3 origin,ulong preferredId) =>
-        MissingPot ? null : PotObject ??= new(100,Game.Position,true,false,true);
-    public bool InteractPotTreasure(ulong id)
+    public ulong LootId;
+    public bool InteractionAccepted=true;
+    public bool HasPotLootEvidence(ulong id)=>id!=0 && LootId==id;
+    public PotTreasureObject? ReadPotTreasure(Vector3 origin,ulong preferredId,IReadOnlySet<ulong> excluded) =>
+        MissingPot ? null : PotObject ??= new(100,Game.Position,2014742u, true,false,true);
+    public bool InteractPotTreasure(ulong id,uint baseId)
     {
         DynamicInteractions++;OnPotInteraction?.Invoke();
+        if(!InteractionAccepted || PotObject?.Id!=id || PotObject.BaseId!=baseId)return false;
         if(AutoOpenPot && PotObject is {} obj)PotObject=obj with {Opened=true};
         return true;
     }

@@ -6,17 +6,31 @@ namespace CrescentPotBridge.Core;
 
 public enum PotSide { North, South, Reroll }
 public enum Direction { North, NorthEast, East, SouthEast, South, SouthWest, West, NorthWest }
-public enum Phase { Idle, PreparingStartup, TravelingToCity, TravelingToVillage, Entering, Choosing, Teleporting, Moving, WaitingFate, Fighting, Settling, Probe, AwaitingHint, RouteStep, ManualDanger, Opening, AfterOpening, PreparingExit, Leaving, ReentryDelay, Completed, Faulted, BocchiTreasure, SettlingRound, EvaluatingWait, SearchingCandidates, Recovering, Reviving, TreasureBlocked, ReturningFromIsland, AbandoningTreasure, CurrencyPurchase }
+public enum Phase { Idle, PreparingStartup, TravelingToCity, TravelingToVillage, Entering, Choosing, Teleporting, Moving, WaitingFate, Fighting, Settling, Probe, AwaitingHint, RouteStep, ManualDanger, Opening, AfterOpening, PreparingExit, Leaving, ReentryDelay, Completed, Faulted, BocchiTreasure, SettlingRound, EvaluatingWait, SearchingCandidates, Recovering, Reviving, TreasureBlocked, ReturningFromIsland, AbandoningTreasure, CurrencyPurchase, AwaitingSecondChance }
 public enum DangerPolicy { Manual, Abandon }
 public enum SelectionMode { Linker, North, South }
 public enum EntryIsland { South, North }
 public enum TreasureController { Bocchi, Assistant, Dynamic }
 // Retain the persisted numeric IDs so old settings cannot select the wrong cycle.
 public enum CompletionAction { SingleWorldCycle = 3, SingleWorldDualIsland = 5 }
-public enum HintKind { Direction, Found, SecondChance, Expired, Reward }
+public enum HintKind { Direction, Found, SecondChance, Expired, Reward, IslandReward }
 public enum DistanceBand { Unknown, Close, Near, Far, VeryFar }
 public sealed record TreasureHint(HintKind Kind, Direction Direction = Direction.North, DistanceBand Distance = DistanceBand.Unknown);
-public sealed record PotTreasureObject(ulong Id, Vector3 Position, bool ActualCoffer, bool Opened, bool Targetable);
+public sealed record PotTreasureObject(ulong Id, Vector3 Position, uint BaseId, bool IsEventObject, bool Opened, bool Targetable)
+{
+    public static bool Allowed(bool eventObject,uint baseId) => eventObject && baseId is 2014741 or 2014742 or 2014743;
+    public bool ActualCoffer => Id!=0 && Allowed(IsEventObject,BaseId);
+
+    public static bool Nearby(Vector3 origin,Vector3 point) =>
+        Vector2.DistanceSquared(new(origin.X,origin.Z),new(point.X,point.Z))<=144 && Math.Abs(origin.Y-point.Y)<=6;
+
+    // Once a request is accepted, do not silently switch to a different coffer.
+    public static PotTreasureObject? Select(IEnumerable<PotTreasureObject> objects,Vector3 origin,
+        ulong preferredId,IReadOnlySet<ulong>? excluded=null) =>
+        objects.Where(o=>o.ActualCoffer && Nearby(origin,o.Position) && excluded?.Contains(o.Id)!=true &&
+            (preferredId!=0 ? o.Id==preferredId : !o.Opened && o.Targetable))
+            .MinBy(o=>Vector3.DistanceSquared(o.Position,origin));
+}
 public sealed record TimerObservation(uint FateId, long SpawnTime, long LastSeenAlive, bool Alive);
 public sealed record LinkerSnapshot(bool Available, string InstanceKey, TimerObservation[] Timers, string Detail);
 public sealed record PotPrediction(PotSide Side, bool Alive, long? ExpectedSpawn, string Source);
@@ -133,8 +147,9 @@ public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurc
     bool UseTreasureItem();
     bool TryInteractTreasure(out ulong targetId, out bool actualCoffer);
     bool TreasureStillPresent(ulong targetId);
-    PotTreasureObject? ReadPotTreasure(Vector3 origin, ulong preferredId);
-    bool InteractPotTreasure(ulong id);
+    PotTreasureObject? ReadPotTreasure(Vector3 origin, ulong preferredId, IReadOnlySet<ulong> excluded);
+    bool InteractPotTreasure(ulong id, uint baseId);
+    bool HasPotLootEvidence(ulong id);
     bool CheckCombatOwnership(out string error);
     bool BeginBocchiObservation(uint fateId, out string error);
     BocchiFarmSnapshot ReadBocchiObservation();

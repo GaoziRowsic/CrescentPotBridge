@@ -10,7 +10,7 @@ public sealed partial class AutomationEngine
     {
         if(options.TreasureRoundSeconds<=0 || treasureRoundAt<0 || now-treasureRoundAt<options.TreasureRoundSeconds ||
             State is not (Phase.Settling or Phase.BocchiTreasure or Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or
-                Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening or Phase.RouteStep or Phase.ManualDanger or Phase.Moving or Phase.Teleporting))return false;
+                Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening or Phase.AwaitingSecondChance or Phase.RouteStep or Phase.ManualDanger or Phase.Moving or Phase.Teleporting))return false;
         var previous=State;
         StopOwnNavigation();CancelOwnedTravel();StopBattle();RunId++;ProbeId++;
         recoveryMoving=false;dynamicSearch=null;blockedApproaches.Clear();route=null;southLeg=SouthLeg.None;

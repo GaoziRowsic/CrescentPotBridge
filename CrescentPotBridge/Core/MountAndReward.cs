@@ -2,6 +2,11 @@ namespace CrescentPotBridge.Core;
 
 public static class PotReward
 {
+    // A receipt names the player, not the source object. Island coins are
+    // corroborating evidence, never a prerequisite (wallet may be capped).
+    public static bool IsIslandCoin(uint territory,string text) =>
+        CurrencyProfile.All.Any(c=>c.Territory==territory && text.Contains(c.Name,StringComparison.Ordinal));
+
     // Game-generated system/loot channels only; ordinary chat and echoes cannot
     // acknowledge a chest. Named receipts must refer to the local character.
     public static bool IsSelfReward(ushort channel,byte source,byte target,string text,string localName)

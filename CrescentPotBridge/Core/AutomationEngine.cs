@@ -264,7 +264,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (exitRequested && startupState)
         { Stop(now,"已取消启动准备/前往幻境村，不追加进岛请求。"); return; }
         var finishingDelegatedTreasure = snapshot.HasTreasureStatus || State is Phase.Fighting or Phase.BocchiTreasure ||
-            Dynamic && (State is Phase.Settling or Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening);
+            Dynamic && (State is Phase.Settling or Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or Phase.TreasureBlocked or Phase.Opening or Phase.AfterOpening or Phase.AwaitingSecondChance);
         if (exitRequested && !finishingDelegatedTreasure && !snapshot.InCombat && !snapshot.Casting && State is not (Phase.PreparingExit or Phase.Leaving or Phase.ReentryDelay or Phase.Entering or Phase.AbandoningTreasure))
         {
             if (adaptiveEvaluation)
@@ -278,7 +278,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
 
         
 
-        if (Dynamic && dynamicSearch != null && (State is Phase.SearchingCandidates or Phase.Probe or Phase.AwaitingHint or Phase.Opening or Phase.AfterOpening) &&
+        if (Dynamic && dynamicSearch != null && (State is Phase.SearchingCandidates or Phase.Probe or Phase.AwaitingHint) &&
             now-dynamicStageAt > options.ManualWaitSeconds)
         { HoldTreasure(now,"本次宝箱搜索超过等待上限，等待恢复或人工接近"); return; }
         switch (State)
@@ -389,6 +389,9 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 break;
             case Phase.Opening:
                 TickOpening(now);
+                break;
+            case Phase.AwaitingSecondChance:
+                TickExpiredDiscovery(now);
                 break;
             case Phase.AfterOpening:
                 TickAfterOpening(now);
@@ -674,7 +677,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         lastTickNow = now;
         if (Dynamic) { HandleDynamicHint(hint,run,probe,observedAt,now); return; }
-        if (hint.Kind is HintKind.SecondChance or HintKind.Expired or HintKind.Reward) return;
+        if (hint.Kind is HintKind.SecondChance or HintKind.Expired or HintKind.Reward or HintKind.IslandReward) return;
         if (!Active || run != RunId || game.Territory != Island || game.Zoning || observedAt < stateAt - .01) return;
         if (hint.Kind == HintKind.Found && State == Phase.ManualDanger)
         { BeginOpening(now); return; }
@@ -721,8 +724,13 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         StopBattle(); StopOwnNavigation(); CancelOwnedTravel(); host.RestoreMarkers();
         treasureId = 0; actualCoffer = false; openAttempts = 0; nextAction = now + 1;
         openingOrigin = Dynamic ? dynamicProbeOrigin : game.Position;
-        if(Dynamic){dynamicInteractionAt=dynamicFirstInteractionAt=dynamicRewardAt=-100;dynamicRewardObject=0;}
-        Change(Phase.Opening, now, "已发现财宝，识别附近可交互宝箱。");
+        if(Dynamic)
+        {
+            dynamicInteractionAt=dynamicFirstInteractionAt=dynamicRewardAt=dynamicCoinAt=-100;
+            dynamicRewardObject=0;boundBoxBase=0;
+            TreasureDetail="已发现财宝，等待撒娇罐专属宝箱加载，忽略普通宝箱。";
+        }
+        Change(Phase.Opening, now, "已发现财宝，识别附近的撒娇罐专属宝箱。");
     }
     private void TickOpening(double now)
     {
@@ -1081,7 +1089,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         Phase.Moving => "移动中", Phase.WaitingFate => "等待罐子FATE", Phase.Fighting => "罐子战斗", Phase.Settling => "战后结算",
         Phase.BocchiTreasure => "Bocchi寻宝与续罐",
         Phase.Probe => "使用任务道具", Phase.AwaitingHint => "等待财宝提示", Phase.RouteStep => "遍历候选点", Phase.ManualDanger => "危险区手动寻宝",
-        Phase.Opening => "开启宝箱", Phase.AfterOpening => "检查续罐", Phase.PreparingExit => "准备退岛", Phase.Leaving => "退岛中", Phase.AbandoningTreasure => "寻宝超时放弃并退岛",
+        Phase.Opening => "开启宝箱", Phase.AfterOpening => "检查续罐", Phase.AwaitingSecondChance => "财宝消失后等待续罐", Phase.PreparingExit => "准备退岛", Phase.Leaving => "退岛中", Phase.AbandoningTreasure => "寻宝超时放弃并退岛",
         Phase.SettlingRound => "等待本轮收尾",
         Phase.EvaluatingWait => "评估下一罐等待",
         Phase.TreasureBlocked => "保留寻宝并等待接近", Phase.ReturningFromIsland => "等待离岛后恢复", Phase.Recovering => "记录问题并自动恢复", Phase.Reviving => "死亡返回营地", Phase.SearchingCandidates => "助手导航候选点", Phase.ReentryDelay => "等待再次进岛", Phase.Completed => "已完成", Phase.Faulted => "已停止并报错", _ => state.ToString()

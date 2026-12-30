@@ -20,7 +20,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using NativeObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
-using NativeTreasure = FFXIVClientStructs.FFXIV.Client.Game.Object.Treasure;
+
 using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
 
 namespace CrescentPotBridge;
@@ -100,7 +100,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.5已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.6已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -170,8 +170,9 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         if(config.Controller==TreasureController.Dynamic && engine.Active &&
             PotReward.IsSelfReward((ushort)message.LogKind,(byte)message.SourceKind,(byte)message.TargetKind,text,Objects.LocalPlayer?.Name.ToString() ?? ""))
         {
-            WriteLog("REWARD",$"收到本人的游戏奖励记录；channel={(ushort)message.LogKind}; state={engine.State}; run={engine.RunId}");
-            hints.Enqueue((new(HintKind.Reward),engine.RunId,engine.ProbeId,Now));
+            var kind=PotReward.IsIslandCoin(Client.TerritoryType,text) ? HintKind.IslandReward : HintKind.Reward;
+            WriteLog("REWARD",$"本人奖励，来源待核对；kind={kind}; channel={(ushort)message.LogKind}; state={engine.State}; run={engine.RunId}; probe={engine.ProbeId}");
+            hints.Enqueue((new(kind),engine.RunId,engine.ProbeId,Now));
         }
         if (!stopMessages.Contains(text) || Now < Volatile.Read(ref bocchiStopRequested)) return;
         Volatile.Write(ref bocchiStopConfirmed,Now);
@@ -238,12 +239,14 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             if(visible || engine.Active)RefreshCurrencyDisplay(now);
             if (visible || engine.Active) linker = ReadLinker();
             if (engine.Active && drEntryLog.IsArmed) PollDrEntryLog(now);
+            // Consume queued expiry/continuation before a missing box or a transient
+            // status change can settle the old request in this same frame.
+            if(engine.State is Phase.Opening or Phase.AwaitingSecondChance &&
+                game.Ready && game.LoggedIn && !game.Dead && !game.Zoning &&
+                game.Territory==PotZones.For(engine.RunningIsland).Territory)
+                DrainTreasureHints(now);
             engine.Tick(game, now, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            while (hints.TryDequeue(out var entry))
-            {
-                if (entry.Hint.Kind == HintKind.Found) foundEvents++; else if (entry.Hint.Kind == HintKind.Direction) directionEvents++;
-                engine.HandleHint(entry.Hint, entry.Run, entry.Probe, entry.Time, now);
-            }
+            DrainTreasureHints(now);
             if (crystal != null) PollCrystal(now);
             if (engine.Active && now >= nextHeartbeat)
             {
@@ -722,68 +725,89 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         WriteLog("ITEM",$"已调用任务道具2003296；原始返回={rawResult}（仅诊断，不判定成功或失败）；等待本次原生提示确认。");
         return true;
     }
-    private static unsafe bool IsOpened(IGameObject obj)
+    private void DrainTreasureHints(double now)
     {
-        if (obj.ObjectKind != ObjectKind.Treasure || obj.Address == 0) return false;
-        var treasure = (NativeTreasure*)obj.Address;
-        return (treasure->Flags & (NativeTreasure.TreasureFlags.Opened | NativeTreasure.TreasureFlags.FadedOut)) != 0;
+        while(hints.TryDequeue(out var entry))
+        {
+            if(entry.Hint.Kind==HintKind.Found)foundEvents++;
+            else if(entry.Hint.Kind==HintKind.Direction)directionEvents++;
+            engine.HandleHint(entry.Hint,entry.Run,entry.Probe,entry.Time,now);
+        }
     }
-    private static bool IsPotReveal(IGameObject obj) => obj.BaseId is 2014741 or 2014742 or 2014743;
-    public unsafe bool TryInteractTreasure(out ulong targetId, out bool actualCoffer)
+
+    private static bool IsPotReveal(IGameObject obj) =>
+        PotTreasureObject.Allowed(obj.ObjectKind==ObjectKind.EventObj,obj.BaseId);
+
+    public bool TryInteractTreasure(out ulong targetId, out bool actualCoffer)
     {
-        targetId = 0; actualCoffer = false;
-        var player = Objects.LocalPlayer;
-        if (player == null) return false;
-        // Do not target an arbitrary NPC (/tnpc); limit to known reveal IDs or a real coffer at the found point.
-        var target = Objects.Where(o => o != null && o.IsValid() && o.IsTargetable && !o.IsDead &&
-                (IsPotReveal(o) || o.ObjectKind == ObjectKind.Treasure && !IsOpened(o)) && Vector3.Distance(o.Position, player.Position) <= 5)
-            .OrderBy(o => o.ObjectKind == ObjectKind.Treasure ? 0 : 1).ThenBy(o => Vector3.DistanceSquared(o.Position, player.Position)).FirstOrDefault();
-        if (target == null) return false;
-        Targets.Target = target;
-        var system = TargetSystem.Instance();
-        if (system == null || system->InteractWithObject((NativeObject*)target.Address) == 0) return false;
-        targetId = target.GameObjectId; actualCoffer = target.ObjectKind == ObjectKind.Treasure;
-        WriteLog("OPEN", $"交互对象id={targetId}; base={target.BaseId}; coffer={actualCoffer}; name={target.Name}");
+        targetId=0; actualCoffer=false;
+        var player=Objects.LocalPlayer;
+        if(player==null)return false;
+        var target=Objects.Where(o=>o!=null && o.IsValid() && IsPotReveal(o) && o.IsTargetable &&
+            Vector3.DistanceSquared(o.Position,player.Position)<=16)
+            .MinBy(o=>Vector3.DistanceSquared(o.Position,player.Position));
+        if(target==null || !InteractPotTreasure(target.GameObjectId,target.BaseId))return false;
+        targetId=target.GameObjectId;actualCoffer=true;
         return true;
     }
-    public bool TreasureStillPresent(ulong targetId)
+
+    public bool TreasureStillPresent(ulong targetId) =>
+        Objects.Any(o=>o!=null && o.IsValid() && o.GameObjectId==targetId && IsPotReveal(o)) &&
+        !HasPotLootEvidence(targetId);
+
+    private double nextBoxScanLog;
+    private long scanProbe=-1;
+    private ulong scanSelection;
+    public PotTreasureObject? ReadPotTreasure(Vector3 origin, ulong preferredId,IReadOnlySet<ulong> excluded)
     {
-        var target = Objects.FirstOrDefault(o => o != null && o.GameObjectId == targetId);
-        return target != null && target.IsValid() && !IsOpened(target);
+        var candidates=new List<PotTreasureObject>();
+        var now=Now;
+        var trace=scanProbe!=engine.ProbeId || now>=nextBoxScanLog;
+        foreach(var obj in Objects)
+        {
+            if(obj==null || !obj.IsValid() || obj.ObjectKind is not (ObjectKind.EventObj or ObjectKind.Treasure) ||
+                !PotTreasureObject.Nearby(origin,obj.Position))continue;
+            if(!IsPotReveal(obj))
+            {
+                if(trace && (obj.ObjectKind==ObjectKind.Treasure || obj.GameObjectId==preferredId))
+                    WriteLog("BOX",$"排除非罐箱 id={obj.GameObjectId}; base={obj.BaseId}; kind={obj.ObjectKind}; 距发现点={Vector3.Distance(origin,obj.Position):F1}m");
+                continue;
+            }
+            candidates.Add(new(obj.GameObjectId,obj.Position,obj.BaseId,true,HasPotLootEvidence(obj.GameObjectId),obj.IsTargetable));
+        }
+        var choice=PotTreasureObject.Select(candidates,origin,preferredId,excluded);
+        if(trace || scanSelection!=(choice?.Id??0))
+        {
+            nextBoxScanLog=now+5;scanProbe=engine.ProbeId;scanSelection=choice?.Id??0;
+            WriteLog("BOX",choice==null
+                ? $"未找到可用专属箱，等待重扫；附近专属对象={candidates.Count}; 绑定id={preferredId}; probe={scanProbe}"
+                : $"专属箱 id={choice.Id}; base={choice.BaseId}; kind=EventObj; 距发现点={Vector3.Distance(origin,choice.Position):F1}m; 可选={choice.Targetable}; probe={scanProbe}");
+        }
+        return choice;
     }
-    public PotTreasureObject? ReadPotTreasure(Vector3 origin, ulong preferredId)
+    public unsafe bool HasPotLootEvidence(ulong id)
     {
-        bool Nearby(IGameObject o) => o.IsValid() && Vector2.Distance(new(o.Position.X,o.Position.Z),new(origin.X,origin.Z))<=12 && Math.Abs(o.Position.Y-origin.Y)<=6;
-        var preferred=preferredId==0 ? null : Objects.FirstOrDefault(o=>o!=null && o.GameObjectId==preferredId && Nearby(o));
-        var freshCoffer=Objects.Where(o=>o!=null && Nearby(o) && o.ObjectKind==ObjectKind.Treasure && !IsOpened(o))
-            .OrderBy(o=>Vector3.DistanceSquared(o.Position,origin)).FirstOrDefault();
-        var target=(preferred?.ObjectKind==ObjectKind.Treasure ? preferred : freshCoffer ?? preferred) ?? Objects.Where(o=>o!=null && Nearby(o) && (IsPotReveal(o) || o.ObjectKind==ObjectKind.Treasure) && !IsOpened(o))
-            .OrderBy(o=>o.ObjectKind==ObjectKind.Treasure ? 0 : 1).ThenBy(o=>Vector3.DistanceSquared(o.Position,origin)).FirstOrDefault();
-        if(target==null)return preferredId!=0 && HasPotLootEvidence(preferredId) ? new(preferredId,origin,true,true,false) : null;
-        return new(target.GameObjectId,target.Position,target.ObjectKind==ObjectKind.Treasure || IsPotReveal(target),ConfirmedCofferOpened(target),target.IsTargetable);
-    }
-    private static unsafe bool HasPotLootEvidence(ulong id)
-    {
-        var loot=Loot.Instance();if(loot==null)return false;
+        var loot=Loot.Instance();if(loot==null || id==0)return false;
         foreach(var item in loot->Items)
             if(item.ItemId!=0 && item.ChestObjectId==id)return true;
         return false;
     }
-    private static unsafe bool ConfirmedCofferOpened(IGameObject obj) =>
-        obj.ObjectKind==ObjectKind.Treasure && obj.Address!=0 && (((NativeTreasure*)obj.Address)->Flags & NativeTreasure.TreasureFlags.Opened)!=0 ||
-        HasPotLootEvidence(obj.GameObjectId);
-    public unsafe bool InteractPotTreasure(ulong id)
+    public unsafe bool InteractPotTreasure(ulong id,uint baseId)
     {
         var player=Objects.LocalPlayer;
-        var target=Objects.FirstOrDefault(o=>o!=null && o.GameObjectId==id && o.IsValid() && o.IsTargetable &&
-            (IsPotReveal(o) || o.ObjectKind==ObjectKind.Treasure) && player!=null && Vector3.Distance(player.Position,o.Position)<=4);
-        if(target==null || ConfirmedCofferOpened(target))return false;
+        if(id==0 || player==null || !AutomationEngine.IsIsland(Client.TerritoryType))return false;
+        var target=Objects.FirstOrDefault(o=>o!=null && o.IsValid() && o.GameObjectId==id &&
+            IsPotReveal(o) && o.BaseId==baseId && o.IsTargetable && o.Address!=0);
+        if(target==null || HasPotLootEvidence(id))return false;
+        var distance=Vector3.Distance(player.Position,target.Position);
+        if(!float.IsFinite(distance) || distance>4)return false;
         var system=TargetSystem.Instance();if(system==null)return false;
         Targets.Target=target;
         var sent=system->InteractWithObject((NativeObject*)target.Address)!=0;
-        WriteLog("OPEN",$"助手自主寻宝交互id={id}; base={target.BaseId}; kind={target.ObjectKind}; accepted={sent}（仍需宝箱Opened状态确认）");
+        WriteLog("OPEN",$"罐箱交互id={id}; base={baseId}; kind=EventObj; 距离={distance:F1}m; accepted={sent}；等待开箱凭据");
         return sent;
     }
+
     public int CountOtherPlayers(Vector3 origin, float radius)
     {
         var self = Objects.LocalPlayer;

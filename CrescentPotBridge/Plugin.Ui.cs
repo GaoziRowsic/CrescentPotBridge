@@ -119,7 +119,7 @@ public sealed partial class Plugin
         }
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.5###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.6###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             return;
@@ -222,7 +222,7 @@ public sealed partial class Plugin
         ImGui.PopStyleVar();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("切换为精简悬浮窗（不中断当前挂机）");
 
-        ImGui.TextColored(ColTextMuted, "v1.0.0.5 · API 15");
+        ImGui.TextColored(ColTextMuted, "v1.0.0.6 · API 15");
         ImGui.Spacing();
 
         // Sidebar Live Status Badge
@@ -1139,7 +1139,7 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Border, engine.Active ? stBorder : ColBorder);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
 
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.5###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.6###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -1167,7 +1167,7 @@ public sealed partial class Plugin
             }
             else
             {
-                ImGui.TextColored(ColTextMuted, "v1.0.0.5");
+                ImGui.TextColored(ColTextMuted, "v1.0.0.6");
             }
 
             ImGui.SameLine(14f + width - 44f);
@@ -1458,7 +1458,7 @@ public sealed partial class Plugin
         Phase.Faulted => (ColAccentHover, ColRedBg, ColRedBorder, AutomationEngine.Label(engine.State)),
         Phase.Recovering or Phase.Reviving or Phase.TreasureBlocked or Phase.ReturningFromIsland or Phase.AbandoningTreasure =>
             (ColAmber, ColAmberBg, ColAmberBorder, AutomationEngine.Label(engine.State)),
-        Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or Phase.Opening or Phase.AfterOpening or Phase.BocchiTreasure =>
+        Phase.Probe or Phase.AwaitingHint or Phase.SearchingCandidates or Phase.Opening or Phase.AfterOpening or Phase.AwaitingSecondChance or Phase.BocchiTreasure =>
             (ColAccent, ColAccentPill, ColAccentBorder, AutomationEngine.Label(engine.State)),
         _ => (ColGreenText, ColGreenBg, ColGreenBorder, AutomationEngine.Label(engine.State))
     };
