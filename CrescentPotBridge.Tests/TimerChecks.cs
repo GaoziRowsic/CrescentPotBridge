@@ -115,7 +115,7 @@ static class TimerChecks
             check(Bar("13:45","上次魔法罐（上）").Prediction==null,"previous side");
             check(Bar("13:45","（下）").Prediction?.Side==PotSide.South,"tooltip shorthand");
             check(Bar("当前副本区将在00:09刷新魔法罐（上）。").Prediction==null,"09s instead of wall clock");
-            check(Bar("（上） 13:45","下次魔法罐（下）").RejectNotice,"mixed");
+            check(Bar("（上） 13:45","下次魔法罐（下）").IsBlocked,"mixed");
             check(Bar("13:45").DisplayEpoch==now+825,"missing direction discarded time");
         });
         test("DR module list recovers when manager lookup by name fails",()=>{
@@ -159,8 +159,44 @@ static class TimerChecks
         test("DR snapshot and bar allow a minute but never silently reverse sides",()=>{
             DrTimerSample Read(string v)=>DrPotTimer.Read(new Module(scope),island,now,Bar(v));
             check(Read("（下） 10:55").Prediction?.ExpectedSpawn==now+595,"60 seconds");
-            check(Read("（下） 10:56").RejectNotice,"61 seconds");
-            check(Read("（上） 09:55").RejectNotice,"side");
+            check(Read("（下） 10:56").IsBlocked,"61 seconds");
+            check(Read("（上） 09:55").IsBlocked,"side");
+        });
+        test("DR countdown crosses local midnight using remaining seconds only",()=>{
+            var before=new DateTimeOffset(2027,1,1,23,59,50,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+            var filter=new DrTimerFilter();
+            DrTimerSample Read(int delta,string label)=>filter.Observe(island,before+delta,
+                DrPotTimer.Display(island,before+delta,label,null));
+            check(Read(0,"魔法罐（下） 09:17").Prediction==null,"first sample");
+            check(Read(2,"魔法罐（下） 09:15").Prediction?.ExpectedSpawn==before+557,"initial countdown");
+            check(Read(12,"魔法罐（下） 09:05").Prediction==null,"long gap");
+            check(Read(14,"魔法罐（下） 09:03").Prediction?.ExpectedSpawn==before+557,"date change");
+        });
+        test("DR cache and bar reproduce same-island agreement without chat",()=>{
+            var cache=new CacheModule();
+            cache.Rows[island.Id]=new Row(island.Territory,Direction.Upper,now-1364,true);
+            var both=DrPotTimer.Read(cache,island,now,Bar("魔法罐（下） 07:16"));
+            check(both.Prediction is {Side:PotSide.South,ExpectedSpawn:now+436} &&
+                both.Detail.Contains("信息栏与同岛缓存一致"),"not reconciled");
+            var missing=DrPotTimer.Read(new CacheModule(),island,now,Bar("07:16"));
+            check(missing.Prediction==null && missing.DisplayEpoch==now+436,"invented direction");
+            check(!Vote(P(448,"B",PotSide.South),P(436,"L",PotSide.South),both.Prediction).Conflict,"timer mismatch");
+        });
+        test("native, Bocchi, Linker and DR timestamps retain their epoch across midnight",()=>{
+            var midnight=new DateTimeOffset(2027,1,2,0,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+            var spawn=midnight-1260;
+            var clock=new PotClock();
+            check(clock.Observe(island,new(2073,spawn),midnight-60),"observation rejected");
+            var snap=new Module(new Scope(95,1346,new Row(1346,Direction.Lower,spawn,false),0));
+            foreach(var at in new[]{midnight-60,midnight+60}){
+                var crowd=CrowdSample.Filter([new(1346,95,null,"FATE",2073,spawn,3)],island,0,at);
+                var b=PotClock.Predict(island,crowd.Start!.Value,at,"Bocchi");
+                var l=PotPredictor.Select(new(true,"island",[new(2072,spawn-1800,spawn-1780,false),
+                    new(2073,spawn,spawn+10,false)],""),at,EntryIsland.North);
+                var dr=DrPotTimer.Read(snap,island,at,DrTimerSample.Missing("no bar")).Prediction;
+                foreach(var result in new[]{clock.Local(island,at),b,l,dr})
+                    check(result?.Side==PotSide.North && result.ExpectedSpawn==midnight+540,"midnight drift");
+            }
         });
         test("valid local beats consensus and expired local releases it",()=>{
             var b=P(60,"B");var l=P(63,"L");var d=P(67,"D");

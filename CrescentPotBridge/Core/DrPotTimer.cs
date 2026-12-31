@@ -5,9 +5,9 @@ namespace CrescentPotBridge.Core;
 
 public sealed record DrTimerSample(PotPrediction? Prediction,string Detail,bool DisplayOnly=false)
 {
-    public bool RejectNotice {get;init;}
+    public bool IsBlocked {get;init;}
     public long? DisplayEpoch {get;init;}
-    public static DrTimerSample Blocked(string reason)=>new(null,reason){RejectNotice=true};
+    public static DrTimerSample Blocked(string reason)=>new(null,reason){IsBlocked=true};
     public DrTimerSample WithStatus(string status)=>this with {Detail=Detail+"，"+status};
     public static DrTimerSample Missing(string reason)=>new(null,reason);
 }
@@ -127,7 +127,7 @@ public static class DrPotTimer
     public static DrTimerSample Read(object module,IslandIdentity island,long now,DrTimerSample display)
     {
         if(island.Id==0 || !AutomationEngine.IsIsland(island.Territory))return DrTimerSample.Missing("等待岛 ID");
-        if(display.RejectNotice)return display;
+        if(display.IsBlocked)return display;
         if(!IsTimer(module) || Property(module,"IsEnabled") is not true ||
             Property(module,"IsInitialized") is not true || Property(module,"IsDisposed") is true)
             return DrTimerSample.Blocked("模块未就绪");

@@ -5046,7 +5046,6 @@ Test("revive within expiry grace does not navigate back to expired treasure",()=
     Check(r.Host.Moves.Count==moves && r.Engine.CandidateCount==20 && r.Engine.CoffersOpened==0,"revival chased obsolete chest");
 });
 TimerChecks.Run(Test,Check);
-DrNoticeChecks.Run(Test,Check);
 Rig WithDr(long seconds,EntryIsland area=EntryIsland.South)
 {
     var r=FirstCycle(Cycle(island:area) with {PrepositionSeconds=180});

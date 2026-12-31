@@ -7,28 +7,10 @@ public sealed partial class Plugin
 {
     public void LogTimer(string message)=>WriteLog("TIMER",message);
 
-    private readonly DrPotNotice drPotNotice=new();
-
-    private void ObserveDrNotice(ushort channel,string sender,string text)
-    {
-        try
-        {
-            var area=Client.TerritoryType;
-            if(!Client.IsLoggedIn || !AutomationEngine.IsIsland(area))return;
-            var now=DateTimeOffset.Now;
-            var id=ReadDrIslandId();
-            var prediction=drPotNotice.Receive(new(area,id),channel,sender,text,now);
-            if(prediction?.ExpectedSpawn is long eta)
-                LogTimer($"DR 通知已接收，区域 {area}，岛 {(id==0?"待确认":id.ToString())}，{Routes.SideName(prediction.Side)} {DateTimeOffset.FromUnixTimeSeconds(eta).ToLocalTime():HH:mm}，待同岛核验。");
-        }
-        catch(Exception ex){LogTimer("DR 通知不可读 "+ex.GetType().Name);}
-    }
-
     public DrTimerSample ReadDrTimer(IslandIdentity island,long unix)
     {
         if(ProbeDrModule(DrPotTimer.ModuleId).State==DrModuleState.Disabled)
         {
-            drPotNotice.Clear();
             return DrTimerSample.Missing("模块未启用");
         }
         var display=DrTimerSample.Missing("未显示倒计时");
@@ -38,16 +20,14 @@ public sealed partial class Plugin
             if(bar!=null)display=DrPotTimer.Display(island,unix,bar.Text?.TextValue,bar.Tooltip?.TextValue);
         }
         catch(Exception e){display=DrTimerSample.Missing("信息栏读取失败 "+e.GetType().Name);}
-        DrTimerSample sample;
         try
         {
             var assembly=FindDrAssembly();
-            sample=assembly==null?display.WithStatus("未定位 DR 程序集"):
+            return assembly==null?display.WithStatus("未定位 DR 程序集"):
                 DrPotTimer.FindModule(assembly) is {} module?DrPotTimer.Read(module,island,unix,display):
                 display.WithStatus("未定位 DR 计时模块");
         }
-        catch(Exception e){sample=display.WithStatus("快照读取异常 "+e.GetBaseException().GetType().Name);}
-        return drPotNotice.Combine(island,unix,sample);
+        catch(Exception e){return display.WithStatus("快照读取异常 "+e.GetBaseException().GetType().Name);}
     }
 
     private static Assembly? FindDrAssembly()
