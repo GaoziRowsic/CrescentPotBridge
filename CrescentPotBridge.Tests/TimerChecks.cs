@@ -12,6 +12,20 @@ static class TimerChecks
         public bool IsInitialized=>true;
         public Scope Snapshot=snapshot;
     }
+    sealed class CacheModule
+    {
+        public string ModuleIdentifier=>DrPotTimer.ModuleId;
+        public bool IsInitialized=>true;
+        public bool IsEnabled=>true;
+        public Scope? Snapshot;
+        public readonly Dictionary<uint,Row> Rows=new();
+        public readonly System.Threading.Lock Gate=new();
+    }
+    sealed class Manager(object module)
+    {
+        public object GetModuleByName(string key)=>throw new KeyNotFoundException();
+        public object[] Modules=>[new object(),module];
+    }
     public static void Run(Action<string,Action> test,Action<bool,string> check)
     {
         const long now=1800000000;
@@ -75,8 +89,78 @@ static class TimerChecks
         });
         test("unresolved ties, overlapping windows and direction conflict",()=>{
             check(Vote(P(130,"B"),P(130,"L",PotSide.South),null) is {Conflict:true,Prediction:null},"direction tie");
-            check(Vote(P(300,"D"),P(314,"L"),P(328,"B")) is {Conflict:true,Prediction.ExpectedSpawn:now+300},"chaining");
-            check(Vote(P(300,"D"),P(316,"B"),null).Conflict,"16 seconds");
+            check(Vote(P(300,"D"),P(345,"L"),P(390,"B")) is {Conflict:true,Prediction.ExpectedSpawn:now+300},"chaining");
+            check(Vote(P(300,"D"),P(361,"B"),null).Conflict,"61 seconds");
+        });
+        test("21-second observed discrepancy and inclusive 60-second agreement",()=>{
+            foreach(var delta in new[]{16,21,59,60})
+            {
+                var vote=Vote(P(807,"B"),P(807+delta,"L"),null);
+                check(!vote.Conflict && vote.Prediction?.ExpectedSpawn==now+807,"agreement "+delta);
+            }
+            check(Vote(P(807,"B"),P(828,"L",PotSide.South),null).Conflict,"different sides combined");
+        });
+        test("DR accepts both styles of parentheses and upper/lower in either region",()=>{
+            foreach(var id in new uint[]{1346,1252})
+            {
+                DrTimerSample Read(string label)=>DrPotTimer.Display(new(id,95),now,label,null);
+                check(Read("魔法罐（上） 13:45").Prediction is {Side:PotSide.North,ExpectedSpawn:now+825},"upper");
+                check(Read("魔法罐 ( 下 ) 13:45").Prediction?.Side==PotSide.South,"lower");
+                check(Read("魔法罐 (上) 13:45").Prediction?.Side==PotSide.North,"ascii upper");
+                check(Read("魔法罐（下） 13:45").Prediction?.Side==PotSide.South,"cn lower");
+            }
+        });
+        test("DR distinguishes previous side, countdown and next tooltip label",()=>{
+            check(Bar("13:45","上次魔法罐（下）\n当前副本区将在00:09刷新魔法罐（上）。").Prediction is {Side:PotSide.North,ExpectedSpawn:now+825},"tooltip");
+            check(Bar("13:45","上次魔法罐（上）").Prediction==null,"previous side");
+            check(Bar("13:45","（下）").Prediction?.Side==PotSide.South,"tooltip shorthand");
+            check(Bar("当前副本区将在00:09刷新魔法罐（上）。").Prediction==null,"09s instead of wall clock");
+            check(Bar("（上） 13:45","下次魔法罐（下）").RejectNotice,"mixed");
+            check(Bar("13:45").DisplayEpoch==now+825,"missing direction discarded time");
+        });
+        test("DR module list recovers when manager lookup by name fails",()=>{
+            var module=new CacheModule();
+            check(ReferenceEquals(module,DrPotTimer.FindInManager(new Manager(module))),"module not found");
+        });
+        test("DR missing snapshot falls back to zone-keyed row, with offset only for synced entries",()=>{
+            var cache=new CacheModule();cache.Rows[island.Id]=row;
+            DrTimerSample Read()=>DrPotTimer.Read(cache,island,now,Bar("10:00"));
+            check(Read().Prediction is {Side:PotSide.South,ExpectedSpawn:now+600},"empty scope");
+            cache.Snapshot=scope with{Record=null};
+            check(Read().Prediction?.ExpectedSpawn==now+595,"offset");
+            cache.Rows[island.Id]=row with{IsLocal=true,LastSide=Direction.Lower};
+            check(Read().Prediction is {Side:PotSide.North,ExpectedSpawn:now+600},"local");
+        });
+        test("DR never selects another zone, mismatched territory, stale entry or older cache over snapshot",()=>{
+            var cache=new CacheModule();cache.Rows[96]=row;
+            DrTimerSample Read()=>DrPotTimer.Read(cache,island,now,DrTimerSample.Missing("none"));
+            check(Read().Prediction==null,"foreign zone");
+            cache.Rows[95]=row with{TerritoryID=1252};
+            check(Read().Prediction==null,"foreign area");
+            cache.Rows[95]=row with{LastSpawnedAtUnix=now-1800};
+            check(Read().Prediction==null,"expired");
+            cache.Rows[95]=row with{LastSide=Direction.Lower};
+            cache.Snapshot=scope with {ZoneServerID=96};
+            check(Read().Prediction==null,"loading snapshot");
+            cache.Snapshot=scope;
+            check(Read().Prediction?.Side==PotSide.South,"snapshot not preferred");
+        });
+        test("busy DR cache never blocks the framework tick",()=>{
+            var cache=new CacheModule();cache.Rows[95]=row;
+            using var ready=new ManualResetEventSlim();using var release=new ManualResetEventSlim();
+            var worker=Task.Run(()=>{lock(cache.Gate){ready.Set();release.Wait(3000);}});
+            try{
+                check(ready.Wait(2000),"worker");
+                var result=DrPotTimer.Read(cache,island,now,Bar("（下） 10:00"));
+                check(result.DisplayOnly && result.Detail.Contains("繁忙"),"blocked or read while locked");
+            }
+            finally{release.Set();worker.Wait();}
+        });
+        test("DR snapshot and bar allow a minute but never silently reverse sides",()=>{
+            DrTimerSample Read(string v)=>DrPotTimer.Read(new Module(scope),island,now,Bar(v));
+            check(Read("（下） 10:55").Prediction?.ExpectedSpawn==now+595,"60 seconds");
+            check(Read("（下） 10:56").RejectNotice,"61 seconds");
+            check(Read("（上） 09:55").RejectNotice,"side");
         });
         test("valid local beats consensus and expired local releases it",()=>{
             var b=P(60,"B");var l=P(63,"L");var d=P(67,"D");

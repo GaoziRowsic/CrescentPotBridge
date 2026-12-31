@@ -100,7 +100,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.7已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.8已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -117,6 +117,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     }
     private void OnTerritoryChanged(uint territory)
     {
+        drPotNotice.Clear();
         EndCrystal("区域变化，放弃旧窗口控制", CrystalFailureKind.SubmittedPending);
         crystalWasOccupied = false;
         crystalSettleUntil = 0;
@@ -165,6 +166,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     {
         if (disposed) return;
         var text = message.OriginalMessage.ExtractText().Trim();
+        if(text.Contains("当前副本区将在", StringComparison.Ordinal))
+            ObserveDrNotice((ushort)message.LogKind,message.OriginalSender.ToString(),text);
         if (crystal != null && message.LogKind == XivChatType.ErrorMessage)
             OnCrystalErrorText(text);
         if(config.Controller==TreasureController.Dynamic && engine.Active &&
@@ -236,6 +239,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             nextTick = now + .1;
             PollCurrencyService(now);
             var game = Snapshot();
+            if(!game.LoggedIn)drPotNotice.Clear();
+            else drPotNotice.Observe(game.Territory,game.ZoneServerId,game.ActiveFates.Length!=0);
             if(visible || engine.Active)RefreshCurrencyDisplay(now);
             if (visible || engine.Active) linker = ReadLinker();
             if (engine.Active && drEntryLog.IsArmed) PollDrEntryLog(now);
@@ -855,8 +860,12 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     {
         WriteLog(error ? "ERROR" : "INFO", text);
         recent.Enqueue(text); while (recent.Count > 10) recent.TryDequeue(out _);
-        if (error) { Chat.PrintError(text, "罐子助手"); Log.Warning("{Status}",text); }
-        else { Chat.Print(text, "罐子助手"); Log.Information("{Status}",text); }
+        if (error) Log.Warning("{Status}", text);
+        else Log.Information("{Status}", text);
+
+        if (!config.ShowChatMessages) return;
+        if (error) Chat.PrintError(text, "罐子助手");
+        else Chat.Print(text, "罐子助手");
     }
     private void WriteLog(string kind, string text)
     {

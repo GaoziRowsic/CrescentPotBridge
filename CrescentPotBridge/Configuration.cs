@@ -7,6 +7,7 @@ namespace CrescentPotBridge;
 public sealed class Configuration : IPluginConfiguration
 {
     public int Version { get; set; } = 8;
+    public bool ShowChatMessages { get; set; } = true;
     public CompletionAction AfterPot { get; set; } = CompletionAction.SingleWorldCycle;
     public double LongWaitSeconds { get; set; } = 600;
     public int ReentryRetries { get; set; } = 2;

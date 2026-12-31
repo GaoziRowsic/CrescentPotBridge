@@ -1,8 +1,8 @@
-# 新月岛罐子助手 v1.0.0.7
+# 新月岛罐子助手 v1.0.0.8
 
 作者 **Gaozi** · 内部名称 `CrescentPotBridge` · Windows x64 · .NET 10 · 国服 Dalamud API 15
 
-本版新增 DR 魔法罐计时和多来源综合判定，保留专属宝箱识别和岛内原生魔路。已在任一岛内或幻境村时，无需安装 Lifestream。从其他地点自动前往幻境村仍需 Lifestream。DR 继续负责进退岛等操作。请以 [当前前置说明](README.md) 和 [v1.0.0.7 更新说明](RELEASE-NOTES-v1.0.0.7.md) 为准。
+本版支持 DR 内部记录、信息栏与聊天通知互补，三者合计一票。同方向的预测允许相差 60 秒。新增助手聊天提示开关，保留专属宝箱识别和岛内原生魔路。已在任一岛内或幻境村时，无需安装 Lifestream。从其他地点自动前往幻境村仍需 Lifestream。DR 继续负责进退岛等操作。请以 [当前前置说明](README.md) 和 [v1.0.0.8 更新说明](RELEASE-NOTES-v1.0.0.8.md) 为准。
 
 在游戏中输入 `/potbridge` 打开主窗口，核对版本号并点击“检查前置”。下方旧版记录中的传送方式和前置要求仅供查阅。
 
@@ -451,5 +451,7 @@ DR 无法指定进入某个副本 ID。返回后会重新核对 DR 副本 ID 和
 点位快照来自本机Eureka Linker（EurekaTrackerAutoPopper）1.7.4.0的OccultChests三个分组，筛选思路参考用户提供的TriggernometryExport挖宝.xml。点位已嵌入DLL，不需读取Linker内部字段或安装XML。Linker仍提供刷新计时。
 
 运行界面显示剩余候选、已排除数量和当前点累计探测次数；日志记录搜索提示、导航、交互对象ID及完成状态。游戏原生方向、距离及第二次机会文本已与本机游戏数据核对。
+
+「日志与诊断」顶部的「在游戏聊天栏显示罐子助手运行信息」默认开启。运行中可随时切换，设置自动保存。关闭后，聊天栏会隐藏助手的运行提示、警告和报错。最近运行记录、日志文件和 Dalamud 日志继续记录。游戏消息、其他插件提示和助手读取寻宝线索的功能不受影响。
 
 日志目录：XIVLauncherCN/pluginConfigs/CrescentPotBridge/Logs/CrescentPotBridge.log。

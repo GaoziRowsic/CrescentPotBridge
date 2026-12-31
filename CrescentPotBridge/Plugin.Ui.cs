@@ -119,7 +119,7 @@ public sealed partial class Plugin
         }
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.7###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.8###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             return;
@@ -222,7 +222,7 @@ public sealed partial class Plugin
         ImGui.PopStyleVar();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("切换为精简悬浮窗（不中断当前挂机）");
 
-        ImGui.TextColored(ColTextMuted, "v1.0.0.7 · API 15");
+        ImGui.TextColored(ColTextMuted, "v1.0.0.8 · API 15");
         ImGui.Spacing();
 
         // Sidebar Live Status Badge
@@ -1079,6 +1079,14 @@ public sealed partial class Plugin
 
     private void DrawLogsTab()
     {
+        var showChat = config.ShowChatMessages;
+        if (ToggleSwitch("##ShowChatMessages", "在游戏聊天栏显示罐子助手运行信息",
+            "关闭后也会隐藏警告和报错，运行记录与日志文件照常保留。", ref showChat))
+        {
+            config.ShowChatMessages = showChat;
+            requests.Enqueue(("save", null));
+        }
+        ImGui.Spacing();
         var avail = ImGui.GetContentRegionAvail();
 
         // Top Diagnostic Card
@@ -1095,7 +1103,7 @@ public sealed partial class Plugin
 
         ImGui.Spacing();
 
-        var botH = MathF.Max(180f, ImGui.GetContentRegionAvail().Y);
+        var botH = MathF.Max(100f, ImGui.GetContentRegionAvail().Y);
         if (BeginCard("##CardRecent", new Vector2(avail.X, botH), "最近运行记录"))
         {
             if (engine.CurrentRoute is { DangerPoints.Length: > 0 } route && ImGui.CollapsingHeader("当前旧路线危险点坐标"))
@@ -1146,7 +1154,7 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Border, engine.Active ? stBorder : ColBorder);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
 
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.7###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.8###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -1174,7 +1182,7 @@ public sealed partial class Plugin
             }
             else
             {
-                ImGui.TextColored(ColTextMuted, "v1.0.0.7");
+                ImGui.TextColored(ColTextMuted, "v1.0.0.8");
             }
 
             ImGui.SameLine(14f + width - 44f);

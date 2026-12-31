@@ -2,6 +2,7 @@ namespace CrescentPotBridge.Core;
 
 public sealed record TimerDecision(PotPrediction? Prediction, bool Conflict, string Reason)
 {
+    public const int AgreementSeconds=60;
     public bool SoleLinker {get;init;}
     public static bool Valid(PotPrediction? p,long now,long completed) =>
         p is { Alive:false, Side:PotSide.North or PotSide.South, ExpectedSpawn:long epoch } &&
@@ -17,15 +18,15 @@ public sealed record TimerDecision(PotPrediction? Prediction, bool Conflict, str
         if(rows.Length==0)return new(null,false,"无有效计时");
         if(rows.Length==1)return new(rows[0],false,"单源有效"){SoleLinker=rows[0]==linker};
 
-        // A chain of 0/14/28 seconds is not a three-way agreement.
+        // A chain of 0/45/90 seconds is not a three-way agreement.
         var groups=rows.Select((p,i)=>rows.Skip(i)
-            .Where(q=>q.Side==p.Side && q.ExpectedSpawn-p.ExpectedSpawn<=15).ToArray()).ToArray();
+            .Where(q=>q.Side==p.Side && q.ExpectedSpawn-p.ExpectedSpawn<=AgreementSeconds).ToArray()).ToArray();
         var best=groups.Max(g=>g.Length);
         if(best>=2 && groups.Count(g=>g.Length==best)==1)
         {
             var group=groups.Single(g=>g.Length==best);
             return new(group[0] with {Source=string.Join(" + ",group.Select(p=>p.Source))},false,
-                best==rows.Length?"同侧误差≤15秒，取较早值":"两源一致，排除偏离值");
+                best==rows.Length?$"同侧误差≤{AgreementSeconds}秒，取较早值":"两源一致，排除偏离值");
         }
         // Exact tie on opposite sides gives no defensible destination.
         var first=rows[0];

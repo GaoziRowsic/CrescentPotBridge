@@ -1,12 +1,12 @@
 # 新月岛罐子助手 · CrescentPotBridge
 
-作者 **Gaozi** · v1.0.0.7 · 国服 Dalamud API 15
+作者 **Gaozi** · v1.0.0.8 · 国服 Dalamud API 15
 
 自动参与新月岛魔法罐 FATE、寻找首箱及续罐，支持固定岛循环、南北岛轮换、计时预测、自动复活和岛内钱币兑换。
 
 ## 本版更新
 
-Bocchi 众包、Eureka Linker、DR 魔法罐计时同级参与预测。详见 [v1.0.0.7 更新说明](RELEASE-NOTES-v1.0.0.7.md)。
+DR 内部记录、信息栏和聊天通知合并成一个预测，与 Bocchi 众包、Eureka Linker 同级。相同方向允许 60 秒误差。「日志与诊断」可以关闭助手聊天提示。详见 [v1.0.0.8 更新说明](RELEASE-NOTES-v1.0.0.8.md)。
 
 ## 安装
 

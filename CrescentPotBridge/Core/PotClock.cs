@@ -94,7 +94,7 @@ public sealed partial class AutomationEngine
     {
         if(plannedExit is not {} plan || plan.Id!=game.ZoneServerId || decision.Conflict ||
             decision.Prediction is not {ExpectedSpawn:long eta} p || p.Side!=plan.Side || key==null ||
-            eta-unix<=options.LongWaitSeconds || Math.Abs(eta-plan.Epoch)>15)return false;
+            eta-unix<=options.LongWaitSeconds || Math.Abs(eta-plan.Epoch)>TimerDecision.AgreementSeconds)return false;
         return !plan.LinkOnly || !decision.SoleLinker || plan.Key==key;
     }
     private (uint Area,uint Id,PotPrediction Value,string Key,string? Linker)? due;
@@ -209,7 +209,8 @@ public sealed partial class AutomationEngine
         due=p!=null && key!=null && key==timerSample
             ? (game.Territory,game.ZoneServerId,p,key,result.SoleLinker?linker.InstanceKey:null)
             : null;
-        var report=$"岛 {game.Territory}/{game.ZoneServerId}，实测 {LocalTimer}，Bocchi {CrowdTimer}，Linker {LinkerTimer}，DR {DrTimer}（{drTimer.Detail}），采用 {TimerSummary}，{result.Reason}";
+        var drReport=DrTimer==drTimer.Detail?DrTimer:$"{DrTimer}（{drTimer.Detail}）";
+        var report=$"岛 {game.Territory}/{game.ZoneServerId}，实测 {LocalTimer}，Bocchi {CrowdTimer}，Linker {LinkerTimer}，DR {drReport}，采用 {TimerSummary}，{result.Reason}";
         if(report!=lastTimerReport){host.LogTimer(report);lastTimerReport=report;}
         return result;
     }

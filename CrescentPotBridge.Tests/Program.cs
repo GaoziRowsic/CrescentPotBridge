@@ -12,6 +12,25 @@ void Test(string name, Action test)
     catch (Exception ex) { failed++; Console.Error.WriteLine($"FAIL {name}: {ex.Message}"); }
 }
 
+Test("chat output defaults on for fresh and existing settings", () =>
+{
+    var existing = JsonSerializer.Deserialize<Configuration>("""{"Version":8,"PrepositionSeconds":180}""")!;
+    Check(new Configuration().ShowChatMessages && existing.ShowChatMessages, "unexpected mute");
+    Check(existing.Options().PrepositionSeconds == 180, "existing setting changed");
+});
+Test("chat preference persists without changing automation options", () =>
+{
+    var settings = new Configuration();
+    var options = settings.Options();
+    settings.ShowChatMessages = false;
+    Check(settings.Options() == options, "muting changed automation");
+    var saved = JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(settings))!;
+    saved.Upgrade();
+    Check(!saved.ShowChatMessages, "mute lost on reload");
+    saved.ShowChatMessages = true;
+    Check(JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(saved))!.ShowChatMessages, "unmute lost");
+});
+
 Test("retired travel mode becomes a fixed island with existing search settings", () =>
 {
     var config = JsonSerializer.Deserialize<Configuration>("""
@@ -5027,6 +5046,7 @@ Test("revive within expiry grace does not navigate back to expired treasure",()=
     Check(r.Host.Moves.Count==moves && r.Engine.CandidateCount==20 && r.Engine.CoffersOpened==0,"revival chased obsolete chest");
 });
 TimerChecks.Run(Test,Check);
+DrNoticeChecks.Run(Test,Check);
 Rig WithDr(long seconds,EntryIsland area=EntryIsland.South)
 {
     var r=FirstCycle(Cycle(island:area) with {PrepositionSeconds=180});
@@ -5072,6 +5092,15 @@ Test("matching new source during exit does not cancel a valid plan",()=>{
     r.Host.Crowd=new(new PotStart(1976,Rig.Unix-555),"match");
     r.Until(Phase.ReentryDelay);
     Check(r.Host.Commands.Contains("/pdr leaveduty") && r.Engine.ReentriesAttempted==1,"changed source cancelled valid retry");
+});
+Test("60 second agreement applies during final exit check",()=>{
+    foreach(var shift in new[]{21,60,61}){
+        var r=WithDr(1250);r.Until(Phase.PreparingExit);
+        r.Host.Dr=new(new(PotSide.South,false,Rig.Unix+1250-shift,"DR"),"adjustment");
+        if(shift<=60)r.Until(Phase.ReentryDelay);
+        else r.Until(Phase.EvaluatingWait);
+        Check(r.Host.Commands.Contains("/pdr leaveduty")== (shift<=60),"exit shift "+shift);
+    }
 });
 Test("moving within the threshold before exit cancels and refunds retry",()=>{
     var r=WithDr(1200);r.Until(Phase.PreparingExit);
