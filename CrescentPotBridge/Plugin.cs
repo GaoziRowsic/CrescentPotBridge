@@ -100,7 +100,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.6已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.7已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -252,7 +252,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             {
                 nextHeartbeat = now + 30;
                 WriteLog("STATE", string.Create(CultureInfo.InvariantCulture,
-                    $"{engine.State}; territory={game.Territory}; drIsland={game.ZoneServerId}; island={engine.IslandDetail}; cycle={engine.CycleDetail}; retries={engine.ReentriesAttempted}; pos={game.Position}; buff1531={game.HasTreasureStatus}; mounted={game.Mounted}; combat={game.InCombat}; casting={game.Casting}; dead={game.Dead}; fates={string.Join(',',game.ActiveFates)}; route={engine.RouteName}:{engine.RouteProgress}/{engine.RouteCount}; linker={linker.Detail}; timers={string.Join(';',linker.Timers.Select(t=>$"{t.FateId}:spawn={t.SpawnTime},lastSeen={t.LastSeenAlive},alive={t.Alive}"))}; recoveries={engine.RecoveryCount}; revivedObserved={engine.DeathsRecovered}; reviveRequests={engine.ReviveRequestsIssued}; recovery={engine.RecoveryDetail}; entry={engine.EntryDetail}; drTask={engine.LastDrTask.State}; treasure={engine.TreasureDetail}; clock={engine.ClockDetail}; crowd={engine.CrowdDetail}; prediction={engine.PredictionDetail}; dual={engine.DualIslandDetail}; bocchi={engine.BocchiDetail}; purchases={engine.PurchasesCompleted}; purchase={engine.PurchaseDetail}; balances={string.Join(',',CurrencyProfile.All.Select(p=>$"{p.Wallet}:{purchaseDisplay.Balance(p.Wallet)}"))}"));
+                    $"{engine.State}; territory={game.Territory}; drIsland={game.ZoneServerId}; island={engine.IslandDetail}; cycle={engine.CycleDetail}; retries={engine.ReentriesAttempted}; pos={game.Position}; buff1531={game.HasTreasureStatus}; mounted={game.Mounted}; combat={game.InCombat}; casting={game.Casting}; dead={game.Dead}; fates={string.Join(',',game.ActiveFates)}; route={engine.RouteName}:{engine.RouteProgress}/{engine.RouteCount}; linker={linker.Detail}; timers={string.Join(';',linker.Timers.Select(t=>$"{t.FateId}:spawn={t.SpawnTime},lastSeen={t.LastSeenAlive},alive={t.Alive}"))}; recoveries={engine.RecoveryCount}; revivedObserved={engine.DeathsRecovered}; reviveRequests={engine.ReviveRequestsIssued}; recovery={engine.RecoveryDetail}; entry={engine.EntryDetail}; drTask={engine.LastDrTask.State}; treasure={engine.TreasureDetail}; clock={engine.ClockDetail}; crowd={engine.CrowdDetail}; drTimer={engine.DrTimer}; consensus={engine.TimerSummary} {engine.TimerReason}; prediction={engine.PredictionDetail}; dual={engine.DualIslandDetail}; bocchi={engine.BocchiDetail}; purchases={engine.PurchasesCompleted}; purchase={engine.PurchaseDetail}; balances={string.Join(',',CurrencyProfile.All.Select(p=>$"{p.Wallet}:{purchaseDisplay.Balance(p.Wallet)}"))}"));
             }
         }
         catch (Exception ex)

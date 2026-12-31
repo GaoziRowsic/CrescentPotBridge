@@ -5026,6 +5026,74 @@ Test("revive within expiry grace does not navigate back to expired treasure",()=
     ReviveSelf(r);r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
     Check(r.Host.Moves.Count==moves && r.Engine.CandidateCount==20 && r.Engine.CoffersOpened==0,"revival chased obsolete chest");
 });
+TimerChecks.Run(Test,Check);
+Rig WithDr(long seconds,EntryIsland area=EntryIsland.South)
+{
+    var r=FirstCycle(Cycle(island:area) with {PrepositionSeconds=180});
+    r.Host.Game=r.Host.Game with {ZoneServerId=100};
+    r.Host.Dr=new(new(PotSide.South,false,Rig.Unix+seconds,"DR"),"snapshot");
+    return r;
+}
+Test("DR only can send either island to its predicted side but never starts combat",()=>{
+    foreach(var area in Enum.GetValues<EntryIsland>())
+    {
+        var r=WithDr(160,area);r.Until(Phase.WaitingFate);
+        Check(r.Engine.Side==PotSide.South && r.Engine.TimerSummary.Contains("DR") && r.Host.TimerReports.Count>0 &&
+            !r.Host.Commands.Contains("/bocchiillegal on"),"DR alone failed");
+    }
+});
+Test("DR alone authorizes a stable long wait retry",()=>{
+    var r=WithDr(1100);r.Until(Phase.PreparingExit);r.Until(Phase.ReentryDelay);
+    Check(r.Engine.ReentriesAttempted==1 && r.Host.Commands.Contains("/pdr leaveduty"),"did not use single vote");
+});
+Test("unconfirmed island blocks DR only",()=>{
+    var r=WithDr(1400);r.Host.Game=r.Host.Game with {ZoneServerId=0};r.Step(70);r.Step(4);
+    Check(r.Engine.State==Phase.EvaluatingWait && r.Engine.ReentriesAttempted==0,"unbound DR timer");
+});
+Test("DR failure does not block Linker",()=>{
+    var r=WithDr(1300);r.Host.FailDr=true;NextTimer(r,Rig.Unix+150);r.Until(Phase.WaitingFate);
+    Check(r.Engine.Side==PotSide.North && r.Engine.TimerSummary.Contains("Linker"),"exception blocked Linker");
+});
+Test("conflicting long waits remain on island until resolved",()=>{
+    var r=WithDr(1400);NextTimer(r,Rig.Unix+1100);for(var i=0;i<35;i++)r.Step();
+    Check(r.Engine.State==Phase.EvaluatingWait && r.Engine.ReentriesAttempted==0 && r.Engine.TimerReason.Contains("冲突"),"conflict spent budget");
+    r.Host.Dr=DrTimerSample.Missing("gone");r.Until(Phase.PreparingExit);
+});
+Test("conflicting timers preposition for earliest without a speculative exit",()=>{
+    var r=WithDr(135);NextTimer(r,Rig.Unix+1400);r.Until(Phase.WaitingFate);
+    Check(r.Engine.Side==PotSide.South && r.Engine.ReentriesAttempted==0 && !r.Host.Commands.Contains("/pdr leaveduty"),"wrong conflict action");
+});
+Test("new conflict before leave cancels planned retry",()=>{
+    var r=WithDr(1200);r.Until(Phase.PreparingExit);NextTimer(r,Rig.Unix+140);r.Until(Phase.WaitingFate);
+    Check(!r.Host.Commands.Contains("/pdr leaveduty") && r.Engine.Side==PotSide.North && r.Engine.ReentriesAttempted==0,"stale exit");
+});
+Test("matching new source during exit does not cancel a valid plan",()=>{
+    var r=WithDr(1250);r.Until(Phase.PreparingExit);
+    r.Host.Crowd=new(new PotStart(1976,Rig.Unix-555),"match");
+    r.Until(Phase.ReentryDelay);
+    Check(r.Host.Commands.Contains("/pdr leaveduty") && r.Engine.ReentriesAttempted==1,"changed source cancelled valid retry");
+});
+Test("moving within the threshold before exit cancels and refunds retry",()=>{
+    var r=WithDr(1200);r.Until(Phase.PreparingExit);
+    r.Host.Dr=new(new(PotSide.South,false,Rig.Unix+350,"DR"),"changed");
+    r.Until(Phase.Choosing);
+    Check(r.Engine.ReentriesAttempted==0 && !r.Host.Commands.Contains("/pdr leaveduty"),"threshold ignored");
+});
+Test("a single DR observation never enters the local FATE cache",()=>{
+    var r=WithDr(350);r.Until(Phase.Choosing);
+    r.Host.Dr=DrTimerSample.Missing("reload");r.Step(5);r.Step(30);
+    Check(r.Engine.State==Phase.Choosing && r.Engine.LocalTimer=="暂无实测" && r.Engine.TimerSummary=="无有效计时","remote cache polluted");
+});
+Test("actual FATE overrides all three timers",()=>{
+    var r=WithDr(1300);NextTimer(r,Rig.Unix+1300);r.Host.Crowd=new(new PotStart(1977,Rig.Unix-500),"ok");
+    r.Host.Game=r.Host.Game with {ActiveFates=[1977]};r.Until(Phase.Fighting);
+    Check(r.Host.ObservedFate==1977 && r.Engine.ReentriesAttempted==0,"lost actual FATE");
+});
+Test("three-way consensus excludes a dissenting DR timer",()=>{
+    var r=WithDr(1400);NextTimer(r,Rig.Unix+141);r.Host.Crowd=new(new PotStart(1977,Rig.Unix-1660),"ok");
+    r.Until(Phase.WaitingFate);
+    Check(r.Engine.Side==PotSide.North && r.Engine.TimerSummary.Contains("Linker") && r.Engine.TimerSummary.Contains("Bocchi"),"missed consensus");
+});
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
 
@@ -5350,6 +5418,11 @@ sealed class FakeHost : IAutomationHost
     public CrowdSample Crowd=CrowdSample.Missing;
     public int CrowdReads;
     public CrowdSample ReadCrowd(IslandIdentity island,long unix){CrowdReads++;return Crowd;}
+    public DrTimerSample Dr=DrTimerSample.Missing("disabled");
+    public bool FailDr;
+    public DrTimerSample ReadDrTimer(IslandIdentity island,long unix)=>FailDr?throw new InvalidOperationException():Dr;
+    public readonly List<string> TimerReports=[];
+    public void LogTimer(string message)=>TimerReports.Add(message);
     public LinkerSnapshot ReadLinker()=>Linker;
     public PotTreasureObject? PotObject;
     public bool AutoOpenPot=true,MissingPot;

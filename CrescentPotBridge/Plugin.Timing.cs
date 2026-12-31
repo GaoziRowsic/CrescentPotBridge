@@ -5,6 +5,33 @@ namespace CrescentPotBridge;
 
 public sealed partial class Plugin
 {
+    public void LogTimer(string message)=>WriteLog("TIMER",message);
+
+    public DrTimerSample ReadDrTimer(IslandIdentity island,long unix)
+    {
+        if(ProbeDrModule(DrPotTimer.ModuleId).State==DrModuleState.Disabled)
+            return DrTimerSample.Missing("模块未启用");
+        var display=DrTimerSample.Missing("未显示倒计时");
+        try
+        {
+            var bar=Dtr.Entries.FirstOrDefault(x=>x.Title==DrPotTimer.EntryTitle && x.Shown);
+            if(bar!=null)display=DrPotTimer.Display(island,unix,bar.Text?.TextValue,bar.Tooltip?.TextValue);
+        }
+        catch(Exception e){display=DrTimerSample.Missing("信息栏读取失败 "+e.GetType().Name);}
+        try
+        {
+            var assembly=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>
+                !a.IsDynamic && a.GetName().Name=="DailyRoutines" && Pi.GetPlugin(a) is {IsLoaded:true,InternalName:"DailyRoutines"});
+            if(assembly!=null && DrPotTimer.FindModule(assembly) is {} module)
+                return DrPotTimer.Read(module,island,unix,display);
+        }
+        catch(Exception e)
+        {
+            if(display.Prediction==null)return DrTimerSample.Missing(display.Detail+"，快照不可读 "+e.GetBaseException().GetType().Name);
+        }
+        return display;
+    }
+
     // Framework thread only. No plugin instances, delegates or Types survive a reload.
     // Only snapshot existing data. Do not start Bocchi, request a sync or contact its server.
     public CrowdSample ReadCrowd(IslandIdentity island,long unix)

@@ -86,19 +86,33 @@ public sealed partial class AutomationEngine
     private CrowdSample crowd=CrowdSample.Missing;
     private double crowdNext;
     private PotStart? unconfirmedCrowd;
-    private bool awaitFirstRead;
-    private bool AwaitingCrowd(double now)
+    private readonly DrTimerFilter drFilter=new();
+    private DrTimerSample drTimer=DrTimerSample.Missing("等待岛 ID");
+    private string? lastTimerReport;
+    private (uint Id,PotSide Side,long Epoch,bool LinkOnly,string Key)? plannedExit;
+    private bool StillValidExit(TimerDecision decision,string? key,long unix)
     {
-        if(!awaitFirstRead || now>=crowdNext || crowdIsland?.Id!=game.ZoneServerId)return false;
-        PredictionDetail="等待复核本岛 Bocchi 众包数据。";
-        return true;
+        if(plannedExit is not {} plan || plan.Id!=game.ZoneServerId || decision.Conflict ||
+            decision.Prediction is not {ExpectedSpawn:long eta} p || p.Side!=plan.Side || key==null ||
+            eta-unix<=options.LongWaitSeconds || Math.Abs(eta-plan.Epoch)>15)return false;
+        return !plan.LinkOnly || !decision.SoleLinker || plan.Key==key;
     }
+    private (uint Area,uint Id,PotPrediction Value,string Key,string? Linker)? due;
     public string CrowdDetail=>crowd.Detail;
     public string ClockDetail {get;private set;}="等待本岛实测记录。";
-    private void ResetTimingVisit()
+    public string LocalTimer {get;private set;}="等待实测";
+    public string CrowdTimer {get;private set;}="等待众包";
+    public string LinkerTimer {get;private set;}="等待同步";
+    public string DrTimer {get;private set;}="等待岛 ID";
+    public string TimerSummary {get;private set;}="等待计时";
+    public string TimerReason {get;private set;}="";
+    private void ResetTimingVisit(bool preserveObservation=false)
     {
-        pendingStart=null;pendingId=0;
-        awaitFirstRead=false;unconfirmedCrowd=null;crowdIsland=null;crowdNext=0;crowd=CrowdSample.Missing;
+        if(!preserveObservation){pendingStart=null;pendingId=0;}
+        unconfirmedCrowd=null;crowdIsland=null;crowdNext=0;crowd=CrowdSample.Missing;
+        drFilter.Reset();drTimer=DrTimerSample.Missing("等待岛 ID");
+        plannedExit=null;due=null;timerSample=lastTimerReport=null;
+        LocalTimer=CrowdTimer=DrTimer=LinkerTimer=TimerSummary="等待计时";TimerReason="";
         ClockDetail="等待本岛实测记录。";PredictionDetail="尚未确认本岛下一罐。";
     }
     private void ObservePot(double now,long unix)
@@ -115,7 +129,7 @@ public sealed partial class AutomationEngine
         // DR settles after arrival. Keep an early observation only for this visit.
         if(islandVisits.Current is not {} island || island.Id!=id || island.Territory!=game.Territory)
         {
-            ClockDetail="等待 DR 确认本岛 ID。";awaitFirstRead=false;unconfirmedCrowd=null;crowdIsland=null;crowd=CrowdSample.Missing;
+            ClockDetail="等待 DR 确认本岛 ID。";drFilter.Reset();drTimer=DrTimerSample.Missing("等待岛 ID");unconfirmedCrowd=null;crowdIsland=null;crowd=CrowdSample.Missing;
             return;
         }
         if(pendingStart is {} observed)
@@ -133,27 +147,70 @@ public sealed partial class AutomationEngine
             catch(Exception e){sample=new(null,"众包读取失败，"+e.GetType().Name);}
             // A second tick looking at a cached row is not an independent read.
             var pending=sample.Start!=null && sample.Start!=unconfirmedCrowd;
-            awaitFirstRead=pending && unconfirmedCrowd==null;
+            try{drTimer=drFilter.Observe(island,unix,host.ReadDrTimer(island,unix));}
+            catch(Exception e){drFilter.Reset();drTimer=DrTimerSample.Missing("DR 不可读 "+e.GetType().Name);}
             unconfirmedCrowd=sample.Start;
             crowd=pending?new(null,"等待复读确认，"+sample.Detail):sample;
-            crowdNext=now+(pending?2:5);
+            crowdNext=now+2;
         }
         var local=clock.Local(island,unix);
         ClockDetail=local==null?"本岛暂无有效实测记录。":
             $"{local.Source}，预计{Routes.SideName(local.Side)} {DateTimeOffset.FromUnixTimeSeconds(local.ExpectedSpawn!.Value).ToLocalTime():HH:mm:ss} 刷新。";
     }
 
-    // Treat all forecasts as preparation only. Combat still requires a native running FATE.
-    private PotPrediction? PreferredPrediction(long unix,out string? key)
+
+    private static string TimeLabel(PotPrediction? p,string fallback)=>p?.ExpectedSpawn is long time
+        ? $"{Routes.SideName(p.Side)} {DateTimeOffset.FromUnixTimeSeconds(time).ToLocalTime():HH:mm:ss}" : fallback;
+
+    // Evaluate all available sources on the same tick. No source can hold up its peers.
+    private TimerDecision ReadTimers(long unix,out string? key)
     {
-        key=null;
-        if(islandVisits.Current is not {} island || island.Territory!=game.Territory || island.Id!=game.ZoneServerId)
-            return null;
-        var local=clock.Local(island,unix);
-        var remote=crowdIsland==island && crowd.Start is {} start?PotClock.Predict(island,start,unix,"Bocchi 众包"):null;
-        var result=local??remote;
-        if(result==null || completedFate!=0 && result.ExpectedSpawn<=completedAtUnix)return null;
-        key=$"{(local!=null?"local":"crowd")}/{island.Territory}/{island.Id}/{result.Side}/{result.ExpectedSpawn}";
+        var completed=completedFate==0?0:completedAtUnix;
+        PotPrediction? local=null,remote=null,dr=null;
+        if(islandVisits.Current is {} island && island.Territory==game.Territory && island.Id==game.ZoneServerId)
+        {
+            local=clock.Local(island,unix);
+            if(crowdIsland==island)
+            {
+                if(crowd.Start is {} start)remote=PotClock.Predict(island,start,unix,"Bocchi 众包");
+                dr=drTimer.Prediction;
+            }
+        }
+        LinkerSnapshot linker;
+        try{linker=host.ReadLinker();}
+        catch(Exception e){linker=new(false,"",[],"不可读 "+e.GetType().Name);}
+        // Alive without a game FATE is never a signal to start combat.
+        var history=linker with {Timers=linker.Timers.Select(t=>t with {Alive=false}).ToArray()};
+        var link=PotPredictor.Select(history,unix,currentIsland);
+        var result=TimerDecision.Select(unix,completed,local,remote,link,dr);
+        var p=result.Prediction;
+        string Show(PotPrediction? item,string reason)=>TimerDecision.Valid(item,unix,completed)
+            ? TimeLabel(item,"") : item==null?reason:"过期或无效";
+        LocalTimer=Show(local,CurrentIslandId==0?"等待岛 ID":"暂无实测");
+        CrowdTimer=Show(remote,crowd.Detail);
+        LinkerTimer=Show(link,linker.Available?"暂无刷新记录":"未连接");
+        DrTimer=Show(dr,drTimer.Detail);
+        // A two-second poll may cross the exact deadline for a configured lead of zero.
+        // Only an already-confirmed prediction can bridge that single tick; never use it to leave.
+        if(State==Phase.Choosing && options.PrepositionSeconds==0 && p==null && !result.Conflict &&
+           due is {} last && last.Area==game.Territory && last.Id==game.ZoneServerId && timerSample==last.Key &&
+           last.Value.ExpectedSpawn is long eta && eta>completed && unix>=eta && unix-eta<=2 &&
+           (last.Linker==null || linker.Available && linker.InstanceKey==last.Linker))
+        {
+            key=last.Key;
+            return new(last.Value,false,"已到预计刷新时刻");
+        }
+        TimerSummary=p==null?result.Reason:$"{TimeLabel(p,"")} · {p.Source}";
+        TimerReason=result.Reason;
+        // A corroborating source can appear while the exit is pending. Keep the key
+        // independent of display labels. Only a sole Linker reading needs its fingerprint.
+        key=p==null?null:$"{game.Territory}/{game.ZoneServerId}/{p.Side}/{p.ExpectedSpawn}/"+
+            (result.SoleLinker?"link/"+linker.InstanceKey:"");
+        due=p!=null && key!=null && key==timerSample
+            ? (game.Territory,game.ZoneServerId,p,key,result.SoleLinker?linker.InstanceKey:null)
+            : null;
+        var report=$"岛 {game.Territory}/{game.ZoneServerId}，实测 {LocalTimer}，Bocchi {CrowdTimer}，Linker {LinkerTimer}，DR {DrTimer}（{drTimer.Detail}），采用 {TimerSummary}，{result.Reason}";
+        if(report!=lastTimerReport){host.LogTimer(report);lastTimerReport=report;}
         return result;
     }
 }

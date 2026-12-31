@@ -55,7 +55,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private long completedAtUnix, currentUnix;
     private GameSnapshot game = new(false, false, 0, 0, false, false, false, false, false, Vector3.Zero, false, []);
     private double stateAt, nextAction, movementStarted, movementRetryAt, probeAt, noFateAt = -1, nextPrediction;
-    private double choosingAt;
     private ulong character;
     private Vector3 destination, openingOrigin;
     private Phase afterMovement;
@@ -67,7 +66,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private ulong treasureId;
     private TreasureRoute? route;
     private int routeIndex;
-    private string? linkerInstance;
     private bool exitRequested, waitingBattleStop, startupStopConfirmation, ownsTravel;
     private double lastTickNow;
     public bool ExitRequested => exitRequested;
@@ -147,7 +145,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         RoundsCompleted = CoffersOpened = FateFailures = openedThisRound = 0;
         BocchiFarmsCompleted = 0; BocchiDetail = "尚未交接Bocchi寻宝。";
         route = null; routeIndex = 0; reroll = dangerTravel = false; exitRequested = waitingBattleStop = false;
-        linkerInstance = null;
         completedFate = 0; completedAtUnix = currentUnix = 0;
         adaptiveEvaluation = adaptiveExit = false;
         ReentriesAttempted = 0; baselineSpawn = 0;
@@ -414,6 +411,28 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 if (now < nextAction) break;
                 if (adaptiveExit && !recoveringExit && !exitRequested && snapshot.ActiveFates.Any(Zone.IsPot))
                 { adaptiveExit = false; AcceptIsland(now,"实际罐子FATE已出现，取消换岛，立即准备参战。"); break; }
+                if (adaptiveExit && !recoveringExit && !exitRequested)
+                {
+                    var check=ReadTimers(unixNow,out var currentSample);
+                    if(!StillValidExit(check,currentSample,unixNow))
+                    {
+                        if(DualIsland)dualSearch.ForgetLatest(TargetIsland);
+                        if(pendingIsland==null)
+                        {
+                            if(DualIsland && comparisonArrival)dualSearch.CancelComparisonRetry();
+                            else
+                            {
+                                ReentriesAttempted=Math.Max(0,ReentriesAttempted-1);
+                                if(DualIsland)dualSearch.CancelRetry(TargetIsland);
+                            }
+                        }
+                        adaptiveExit=false;pendingIsland=null;
+                        BeginWaitEvaluation(now);
+                        nextPrediction=now;
+                        host.Notify("退岛前计时已变化，取消本次退岛，重新评估。");
+                        break;
+                    }
+                }
                 if (!host.CheckCombatOwnership(out _)) break;
                 if (waitingBattleStop && !host.BattleStopConfirmed) break;
                 waitingBattleStop = false;
@@ -485,8 +504,8 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
 
     private void Choose(double now)
     {
-        choosingAt = now; nextPrediction = now;
-        Change(Phase.Choosing, now, "读取实际FATE、同岛实测、Bocchi众包及Linker计时。");
+        nextPrediction = now;
+        Change(Phase.Choosing, now, "读取实际 FATE、同岛实测及 Bocchi、Linker、DR 同级计时。");
     }
     private void ChooseTarget(double now, long unixNow)
     {
@@ -496,33 +515,14 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         { TravelToPot(options.Selection == SelectionMode.North ? PotSide.North : PotSide.South, now); return; }
         if (now < nextPrediction) return;
         nextPrediction = now + 2;
-        var prediction=PreferredPrediction(unixNow,out var preferredKey);
-        if(prediction==null && AwaitingCrowd(now))return;
-        var linker=prediction==null?host.ReadLinker():null;
-        if(linker is {Available:true})
-        {
-            // Linker's key is LastFateHash from CurrentTracker/UpcomingTracker. It can
-            // change as tracker data syncs; it is not an immutable physical instance ID.
-            var changed = linkerInstance != null && linker.InstanceKey != linkerInstance;
-            linkerInstance = linker.InstanceKey;
-            if (changed)
-            {
-                PredictionDetail = "Eureka Linker跟踪记录已更新，等待下一次读数稳定后重新计算。";
-                host.Notify(PredictionDetail);
-                return;
-            }
-        }
-        if(linker!=null)
-        {
-            timerSample=null;
-            prediction=PotPredictor.Select(linker,unixNow,currentIsland,completedFate);
-        }
+        var decision=ReadTimers(unixNow,out var preferredKey);
+        var prediction=decision.Prediction;
         if(preferredKey!=null && preferredKey!=timerSample)
         {
             timerSample=preferredKey;PredictionDetail=$"正在核对{prediction!.Source}。";return;
         }
-        PredictionDetail = prediction == null ? linker?.Detail + "；暂无有效刷新记录。" :
-            $"{prediction.Source}：{Routes.SideName(prediction.Side)}；预计等待{Math.Max(0, (prediction.ExpectedSpawn ?? unixNow) - unixNow)}秒；提前{options.PrepositionSeconds:0}秒出发，距离出发{Math.Max(0, (prediction.ExpectedSpawn ?? unixNow) - unixNow - options.PrepositionSeconds):0}秒。";
+        PredictionDetail = prediction == null ? decision.Reason :
+            $"{TimerSummary}，{decision.Reason}，预计等待{Math.Max(0, (prediction.ExpectedSpawn ?? unixNow) - unixNow)}秒，提前{options.PrepositionSeconds:0}秒出发。";
         if (prediction != null)
         {
             if (completedFate != 0 && !prediction.Alive && prediction.ExpectedSpawn <= completedAtUnix)
@@ -534,13 +534,8 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
             }
             return;
         }
-        if (completedFate != 0) { PredictionDetail += " 已完成本轮，等待新计时或实际FATE，不猜测重新启动旧罐子。"; return; }
-        if (now - choosingAt < 10) return;
-        // No usable record: loaded players can only be a fallback heuristic.
-        var north = host.CountOtherPlayers(Zone.Center(PotSide.North), 80);
-        var south = host.CountOtherPlayers(Zone.Center(PotSide.South), 80);
-        PredictionDetail += $" 已加载对象范围内人数：北{north}/南{south}，仅作候补选择。";
-        TravelToPot(north > south ? PotSide.North : PotSide.South, now);
+        timerSample=null;
+        PredictionDetail+="，留岛等待有效计时或实际 FATE。";
     }
     private void TravelToPot(PotSide side, double now)
     {
@@ -851,7 +846,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         PredictionDetail="正在评估本岛计时。";timerSample = null; timerWaitReported = false; nextPrediction = now + 10; evaluationAt = now;
         CycleDetail = RoundsCompleted == 0 ? "首次启动找岛：确认下一罐等待时间。" : "本轮寻宝结束：重新评估下一罐等待时间。";
-        Change(Phase.EvaluatingWait,now,"等待实测缓存、众包或 Linker 计时稳定，实际 FATE 和当前寻宝优先。");
+        Change(Phase.EvaluatingWait,now,"等待实测缓存或 Bocchi、Linker、DR 任一有效计时稳定，实际 FATE 和当前寻宝优先。");
     }
     private void AcceptIsland(double now,string reason)
     {
@@ -878,15 +873,17 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (game.ActiveFates.Any(id => Zone.IsPot(id) && id != suppressedApproachFate)) { AcceptIsland(now,"实际罐子FATE已出现，留岛参战。"); return; }
         if (now < nextPrediction) return;
         nextPrediction = now + 2;
-        var prediction=PreferredPrediction(unixNow,out var sample);
-        if(prediction==null && AwaitingCrowd(now)){timerSample=null;return;}
-        if(prediction==null)
+        var decision=ReadTimers(unixNow,out var sample);
+        var prediction=decision.Prediction;
+        if(decision.Conflict)
         {
-            var linker=host.ReadLinker();
-            // An Alive flag without a native FATE is not evidence of zero waiting time.
-            var timers=linker with {Timers=linker.Timers.Select(t=>t with {Alive=false}).ToArray()};
-            prediction=PotPredictor.Select(timers,unixNow,currentIsland);
-            sample=$"linker/{TargetIsland}/{CurrentIslandId}/{linker.InstanceKey}/{prediction?.Side}/{prediction?.ExpectedSpawn}";
+            if(DualIsland)dualSearch.ForgetLatest(TargetIsland);
+            CycleDetail=PredictionDetail=$"{TimerSummary}，{decision.Reason}。";
+            var stable=timerSample==sample;
+            timerSample=sample;
+            if(stable && prediction?.ExpectedSpawn<=unixNow+Math.Max(2,options.PrepositionSeconds))
+                AcceptIsland(now,PredictionDetail);
+            return;
         }
         if(TryBeginCurrencyPurchase(now,unixNow,prediction))return;
         var expected = prediction?.ExpectedSpawn ?? 0;
@@ -894,7 +891,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         {
             timerSample = null;
             if (DualIsland) dualSearch.ForgetLatest(TargetIsland);
-            CycleDetail = PredictionDetail = "实测、众包和 Linker 均无有效计时，暂不退岛。";
+            CycleDetail = PredictionDetail = "实测、Bocchi、Linker、DR 均无有效计时，暂不退岛。";
             ContinueTimerObservation(now);
             return;
         }
@@ -917,6 +914,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
                 { CycleDetail = "计时已稳定，等待DR确认当前岛ID后记录南北岛计时。"; return; }
             }
         }
+        plannedExit=(game.ZoneServerId,prediction.Side,expected,decision.SoleLinker,sample!);
         var wait = expected - unixNow;
         var islandCount = CurrentIslandId != 0 ? $"当前岛ID {CurrentIslandId}，本岛已重进{CurrentIslandReentries}次" : "当前岛ID未知，本岛重进次数待确认";
         CycleDetail = $"{prediction.Source}，预计等待{wait}秒，长等待阈值{options.LongWaitSeconds:0}秒；{islandCount}；本轮找岛重试{ReentriesAttempted}/{options.ReentryRetries}次。";
@@ -1025,6 +1023,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         ClearEntryRecoveryOnArrival();
         forcedVisitRecovery=false;treasureRoundAt=-1;
         islandArrivalAt=now;
+        ResetTimingVisit(preserveObservation:true);
         islandVisits.BeginArrival(now);
         if (DualIsland) dualSearch.Arrived(now);
         ResetIsland();
@@ -1035,7 +1034,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         RunId++; ProbeId++;
         route = null; routeIndex = 0; openedThisRound = 0; reroll = dangerTravel = false;
-        linkerInstance = null; approachFate = 0; approachMissingAt = -1; carrotAttempts = 0; BocchiDetail = "等待本轮Bocchi寻宝交接。";
+        approachFate = 0; approachMissingAt = -1; carrotAttempts = 0; BocchiDetail = "等待本轮Bocchi寻宝交接。";
         if (!sameIsland) { completedFate = 0; completedAtUnix = 0; }
     }
     private void StopOwnNavigation()

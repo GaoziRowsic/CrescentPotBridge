@@ -18,6 +18,8 @@ public sealed class DualIslandSearch
     public IslandTimerRecord? ComparisonTarget { get; private set; }
     public int ComparisonAttempts { get; private set; }
     public void BeginComparison(IslandTimerRecord target) => ComparisonTarget = target;
+    public void CancelComparisonRetry()=>ComparisonAttempts=Math.Max(0,ComparisonAttempts-1);
+    public void CancelRetry(uint territory)=>retries[territory]=Math.Max(0,RetryCount(territory)-1);
     public void CountComparisonRetry() => ComparisonAttempts++;
     public int TransferSeconds { get; private set; } = 60;
     public int RetryCount(uint territory) => retries.GetValueOrDefault(territory);

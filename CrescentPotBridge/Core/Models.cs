@@ -155,6 +155,8 @@ public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurc
     BocchiFarmSnapshot ReadBocchiObservation();
     bool BattleStopConfirmed { get; }
     LinkerSnapshot ReadLinker();
+    DrTimerSample ReadDrTimer(IslandIdentity island,long unix)=>DrTimerSample.Missing("未提供 DR 计时");
+    void LogTimer(string message) { }
     CrowdSample ReadCrowd(IslandIdentity island,long unix)=>CrowdSample.Missing;
     CrystalProbe ProbeIslandCrystal(uint territory, Vector3 position) => CrystalProbe.Missing;
     CrystalAttemptState ReadIslandCrystalState() => new(false, false, CrystalFailureKind.None, ReadIslandCrystalDiagnostic());

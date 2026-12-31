@@ -119,7 +119,7 @@ public sealed partial class Plugin
         }
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.6###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.7###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             return;
@@ -222,7 +222,7 @@ public sealed partial class Plugin
         ImGui.PopStyleVar();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("切换为精简悬浮窗（不中断当前挂机）");
 
-        ImGui.TextColored(ColTextMuted, "v1.0.0.6 · API 15");
+        ImGui.TextColored(ColTextMuted, "v1.0.0.7 · API 15");
         ImGui.Spacing();
 
         // Sidebar Live Status Badge
@@ -247,7 +247,7 @@ public sealed partial class Plugin
         // Navigation Tabs
         DrawNavItem(UiTab.Overview, "运行总览", "总览核心状态与快捷设置");
         DrawNavItem(UiTab.Treasure, "寻宝与避怪", "南北岛续罐、避怪参数与忍者隐遁");
-        DrawNavItem(UiTab.Cycle, "循环与计时", "三源计时对比、轮换与重试预算");
+        DrawNavItem(UiTab.Cycle, "循环与计时", "多源计时对比、轮换与重试预算");
         DrawNavItem(UiTab.Recovery, "恢复与战斗", "自动恢复、复活、整轮时限与战斗联动");
         DrawNavItem(UiTab.Currency, "货币与购买", "四种钱币监控、自动兑换与购买队列");
         DrawNavItem(UiTab.Logs, "日志与诊断", "DR/进岛诊断、原生提示与运行记录", recent.Count > 0 ? recent.Count.ToString() : null);
@@ -411,7 +411,7 @@ public sealed partial class Plugin
             var (title, subtitle) = activeTab switch
             {
                 UiTab.Treasure => ("寻宝策略与北岛避怪", "内置 160 点位不变 · 仅自主寻宝 + Navex 启用避怪与脱战"),
-                UiTab.Cycle => ("三源计时监控与循环配置", "实测缓存 > Bocchi 众包 > Linker（实际 FATE 始终最优先）"),
+                UiTab.Cycle => ("多源计时监控与循环配置", "实际 FATE 优先，其次同岛实测，Bocchi、Linker 和 DR 同级"),
                 UiTab.Recovery => ("恢复守护与战斗联动", "无寻宝自动恢复、死亡返营、整轮 600 秒时限与战斗设置"),
                 UiTab.Currency => ("货币监控与自动购买", "点击下方钱币卡片切换配置 · 仅兑换当前岛且空闲时执行"),
                 _ => ("日志与状态诊断", "原生提示计数、DR 任务状态与最近运行记录")
@@ -465,6 +465,11 @@ public sealed partial class Plugin
 
         ImGui.Spacing();
 
+        if(engine.Active && engine.State is Phase.Choosing or Phase.EvaluatingWait or Phase.PreparingExit)
+        {
+            TextColoredWrapped(ColTextSoft,$"Bocchi {TruncateText(engine.CrowdTimer,14)}   ·   Linker {TruncateText(engine.LinkerTimer,14)}   ·   DR {TruncateText(engine.DrTimer,14)}");
+            TextColoredWrapped(ColAmber,$"采用 {engine.TimerSummary}   {engine.TimerReason}");
+        }
         // Balanced 2-Column Body (exact remaining height, zero double scrollbars)
         var colW = (avail.X - gap) * 0.5f;
         var bodyAvailY = MathF.Max(320f, ImGui.GetContentRegionAvail().Y);
@@ -859,22 +864,24 @@ public sealed partial class Plugin
         const float gap = 10f;
         var shownIsland = engine.Active ? engine.RunningIsland : config.EntryIsland;
 
-        // Top Card: 3-Source Timer Dashboard
+        // Top Card: Timer sources
         const float topH = 190f;
-        if (BeginCard("##CardTimers", new Vector2(avail.X, topH), $"三源计时总览（{(shownIsland == EntryIsland.North ? "北岛" : "南岛")}）",
+        if (BeginCard("##CardTimers", new Vector2(avail.X, topH), $"多源计时总览（{(shownIsland == EntryIsland.North ? "北岛" : "南岛")}）",
             engine.CurrentIslandId != 0 ? $"ID {engine.CurrentIslandId}" : "未确认岛ID"))
         {
             var innerW = ImGui.GetContentRegionAvail().X;
-            var boxW = (innerW - 16f) / 3f;
+            var boxW = (innerW - 24f) / 4f;
 
-            DrawTimerSourceBox("##TsClock", new Vector2(boxW, 70f), "1. 助手实测缓存", engine.ClockDetail, ColGreenText);
+            DrawTimerSourceBox("##TsClock", new Vector2(boxW, 70f), "同岛实测", engine.LocalTimer, ColGreenText);
             ImGui.SameLine(0f, 8f);
-            DrawTimerSourceBox("##TsCrowd", new Vector2(boxW, 70f), "2. Bocchi 众包参考", engine.CrowdDetail, ColTextSoft);
+            DrawTimerSourceBox("##TsCrowd", new Vector2(boxW, 70f), "Bocchi 众包", engine.CrowdTimer, ColTextSoft);
             ImGui.SameLine(0f, 8f);
-            DrawTimerSourceBox("##TsLinker", new Vector2(boxW, 70f), "3. Eureka Linker", linker.Detail, ColAccentHover);
+            DrawTimerSourceBox("##TsLinker", new Vector2(boxW, 70f), "Eureka Linker", engine.LinkerTimer, ColAccentHover);
+            ImGui.SameLine(0f, 8f);
+            DrawTimerSourceBox("##TsDr", new Vector2(boxW, 70f), "DR 魔法罐", engine.DrTimer, ColTextSoft);
 
             ImGui.Spacing();
-            TextColoredWrapped(ColAmber, engine.PredictionDetail);
+            TextColoredWrapped(ColAmber, engine.TimerSummary+"  "+engine.TimerReason);
             TextColoredWrapped(ColTextMuted, engine.DualIslandDetail.Length > 0 ? engine.DualIslandDetail : engine.CycleDetail);
         }
         EndCard();
@@ -1139,7 +1146,7 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Border, engine.Active ? stBorder : ColBorder);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
 
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.6###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.7###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -1167,7 +1174,7 @@ public sealed partial class Plugin
             }
             else
             {
-                ImGui.TextColored(ColTextMuted, "v1.0.0.6");
+                ImGui.TextColored(ColTextMuted, "v1.0.0.7");
             }
 
             ImGui.SameLine(14f + width - 44f);
@@ -1465,6 +1472,8 @@ public sealed partial class Plugin
 
     private string ShortPredictionSummary()
     {
+        if(engine.Active && engine.State is Phase.Choosing or Phase.EvaluatingWait)
+            return engine.TimerSummary.Split(" · ")[0];
         var p = engine.PredictionDetail;
         if (string.IsNullOrWhiteSpace(p) || p.Contains("尚未确认") || p.Contains("无有效计时"))
             return "待确认";
