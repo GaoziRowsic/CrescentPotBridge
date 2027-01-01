@@ -21,14 +21,12 @@ public sealed class Configuration : IPluginConfiguration
     public EntryIsland EntryIsland { get; set; } = EntryIsland.South;
     public TreasureController Controller { get; set; } = TreasureController.Bocchi;
     public bool SouthReturnToCamp {get;set;} = true;
-    public bool NavigationFallback {get;set;} = true;
     public NorthOptions Northern {get;set;} = new();
     public bool AvoidNorthReroll { get; set; } = true;
     public bool ShowAvoidanceRoute { get; set; }
     public float AggroMargin { get; set; } = 4;
     public float ReplanSeconds { get; set; } = 1.5f;
     public int DangerWaitSeconds { get; set; } = 30;
-    public Navigator TreasureNavigation { get; set; } = Navigator.Navex;
     public bool UseBossMod { get; set; } = true;
     public bool UseOccs { get; set; }
     public bool DisableAeTargetSelector { get; set; }
@@ -53,7 +51,7 @@ public sealed class Configuration : IPluginConfiguration
     }
     public RunOptions Options() => new(MaxRounds, Danger, Selection, UseBossMod, UseOccs,
         DisableAeTargetSelector, UseMount, ManualWaitSeconds: ManualWaitSeconds,
-        PrepositionSeconds: PrepositionSeconds, EntryIsland: EntryIsland, Controller: Controller, AfterPot: AfterPot, TreasureNavigation: TreasureNavigation,
-        SouthReturnToCamp: SouthReturnToCamp, NavigationFallback: NavigationFallback, Purchases: Purchases is {Enabled:true} ? Purchases.Copy() : null, Northern: Northern, AvoidNorthReroll: AvoidNorthReroll, AggroMargin: AggroMargin, ReplanSeconds: ReplanSeconds, DangerWaitSeconds: DangerWaitSeconds,
+        PrepositionSeconds: PrepositionSeconds, EntryIsland: EntryIsland, Controller: Controller, AfterPot: AfterPot,
+        SouthReturnToCamp: SouthReturnToCamp, Purchases: Purchases is {Enabled:true} ? Purchases.Copy() : null, Northern: Northern, AvoidNorthReroll: AvoidNorthReroll, AggroMargin: AggroMargin, ReplanSeconds: ReplanSeconds, DangerWaitSeconds: DangerWaitSeconds,
         LongWaitSeconds: LongWaitSeconds, ReentryRetries: ReentryRetries, ComparisonRetries: ComparisonRetries, AutoRecoverNoTreasure: AutoRecoverNoTreasure, AutoRevive: AutoRevive, TreasureRoundSeconds: TreasureRoundSeconds);
 }

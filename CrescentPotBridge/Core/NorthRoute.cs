@@ -20,6 +20,7 @@ public interface INorthActions
     JobState ReadJob();
     int GearJob(int number);
     bool Wear(int number);
+    float? HideCooldownSeconds();
     bool UseHide();
 }
 
@@ -46,7 +47,7 @@ public static class NorthRoute
 public sealed partial class AutomationEngine
 {
     private enum NorthLeg { None, Camp, CampProbe, Crystal, Wind, WindReset, Landing, Local }
-    private bool NorthRun => options.UsesNavex && currentIsland==EntryIsland.North && reroll;
+    private bool NorthRun => options.UsesDynamicTreasure && currentIsland==EntryIsland.North && reroll;
     private NorthOptions N => options.North;
     private NorthLeg leg;
     private Direction? sector;
@@ -70,6 +71,7 @@ public sealed partial class AutomationEngine
         StopOwnNavigation();ResetMountWait();leg=step;legStart=now;legRequests=0;
         northCrystalReapproaches=0;northNeedReapproach=northReapproachWalkIssued=false;
         northLastHandledCrystalSeq=host.ReadIslandCrystalState().Sequence;
+        crystalRequestTarget = null;
         landedSince=-1;northAction=planAt=now;promptUntil=0;
         TreasureDetail=note;Change(Phase.SearchingCandidates,now,note);
     }
@@ -150,11 +152,11 @@ public sealed partial class AutomationEngine
                 if(now-legStart>42)
                 {
                     ClearIslandCrystalWait($"北岛续罐前往{crystalName}超时");
-                    var diag=host.ReadIslandCrystalDiagnostic();
+                    var diag=CrystalForLeg(crystalName).Detail;
                     NorthProbe(now,$"水晶传送未实际抵达或等待旅行空闲超时（{DescribeTravelState(travel)}），停止重复传送，保留该分区等待空闲后从实际位置探测"+(diag.Length>0?"（"+diag+"）":"")+"。");return;
                 }
                 if(!IslandCrystals.InCampArea(NorthIsland,p,55,12) || !travel.IsIdle)return;
-                var northCrystalState=host.ReadIslandCrystalState();
+                var northCrystalState=CrystalForLeg(crystalName);
                 if(northCrystalState.Active)return;
                 if(legRequests>0 && northCrystalState.Sequence!=0 && northCrystalState.Sequence!=northLastHandledCrystalSeq)
                 {
@@ -190,7 +192,7 @@ public sealed partial class AutomationEngine
                     }
                     return;
                 }
-                if(ownsNavigation && host.NavigationBusy)
+                if(planId!=0 || ownsNavigation)
                 {
                     host.Notify($"北岛续罐已进入魔路允许交互距离，停止本助手导航（{FormatCrystalProbeLog(northProbe,IslandCrystals.NorthCamp)}）。");
                     StopOwnNavigation();
@@ -268,7 +270,7 @@ public sealed partial class AutomationEngine
 
     private bool Refine(double now,TreasureHint hint)
     {
-        if(refinements>=N.RefinementSteps || !host.NavigationReady(Navigator.Navex) ||
+        if(refinements>=N.RefinementSteps || !host.NavigationReady() ||
             hint.Distance is not (DistanceBand.Close or DistanceBand.Near) ||
             !NorthRoute.At(game.Position,dynamicProbeOrigin,3,4))return false;
         var close=hint.Distance==DistanceBand.Close;
@@ -282,7 +284,7 @@ public sealed partial class AutomationEngine
         foreach(var turn in new[]{0f,.45f,-.45f})
         {
             var delta=new Vector3(MathF.Sin(heading+turn),0,-MathF.Cos(heading+turn))*step*scale;
-            if(host.ProjectGround(origin+delta) is not {} to || !Routes.Finite(to) ||
+            if(ProjectSafeGround(origin+delta) is not {} to || !Routes.Finite(to) ||
                MathF.Abs(to.Y-origin.Y)>4 || Vector3.Dot(to-origin,dir)<2.5f ||
                Vector3.Distance(origin+delta,to)>4 ||
                localProbes.Any(q=>NorthRoute.At(q,to,2.5f,4)))continue;

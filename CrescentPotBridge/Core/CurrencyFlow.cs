@@ -154,10 +154,11 @@ public sealed partial class AutomationEngine
                     if(ownsNavigation && now-currencyProgressAt>12){StopOwnNavigation();currencyNextAction=now+1;}
                     return;
                 }
-                if(host.TravelBusy || now<currencyNextAction || !host.NavigationReady(Navigator.Vnavmesh))return;
+                if(ownsNavigation && now-currencyProgressAt<3)return;
+                if(host.TravelBusy || now<currencyNextAction || !host.NavigationReady())return;
                 if(currencyWalks>=3){CloseCurrencyPurchase(now,"三次导航后仍未抵达兑换区，本次跳过。");return;}
-                navigator=Navigator.Vnavmesh;currencyWalks++;currencyNextAction=now+10;
-                currencyProgress=game.Position;currencyProgressAt=now;ownsNavigation=host.Navigate(camp,navigator);return;
+                currencyWalks++;currencyNextAction=now+10;
+                currencyProgress=game.Position;currencyProgressAt=now;ownsNavigation=host.Navigate(camp);return;
             case CurrencyLeg.Open:
                 if(host.NavigationBusy || host.TravelBusy || now<currencyNextAction)return;
                 if(!host.BeginCurrencyShop(order.Good,out var openDetail))

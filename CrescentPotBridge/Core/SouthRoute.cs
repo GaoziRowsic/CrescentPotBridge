@@ -40,6 +40,7 @@ public sealed partial class AutomationEngine
         southCrystal = crystal;
         southAttempts = southWalks = southReapproaches = southWalksAtReapproach = 0;
         southLastHandledCrystalSeq = host.ReadIslandCrystalState().Sequence;
+        crystalRequestTarget = null;
         southNeedReapproach = false;
         southStart = southApproachAt = southProgressAt = now;
         southNext = now + 1;
@@ -65,7 +66,7 @@ public sealed partial class AutomationEngine
     private void EnterSouthSettling(double now, bool fallbackToMove, string fallbackNote, TravelObservation travel, double elapsedSeconds)
     {
         var targetName = southCrystal.Length > 0 ? southCrystal : "未知水晶";
-        var diag = host.ReadIslandCrystalDiagnostic();
+        var diag = CrystalForLeg(southCrystal).Detail;
         var stateText = DescribeTravelState(travel);
         var suffix = diag.Length > 0 ? $"（{diag}）" : "";
         host.Notify($"[南岛续罐收尾] 目标={targetName}，已等待{elapsedSeconds:F1}秒，旅行状态={stateText}{suffix}；进入收尾，等待空闲且角色稳定后恢复，不调用全局取消。");
@@ -212,7 +213,7 @@ public sealed partial class AutomationEngine
         // 3. Wait for travel to become idle before approaching crystal or dispatching a new request.
         if (!travel.IsIdle) return;
         var sourceCrystal = southLeg == SouthLeg.Cave ? IslandCrystals.SouthCamp : caveTarget;
-        var southCrystalState = host.ReadIslandCrystalState();
+        var southCrystalState = CrystalForLeg(southCrystal);
         if (southCrystalState.Active) return;
         if (southAttempts > 0 && southCrystalState.Sequence != 0 && southCrystalState.Sequence != southLastHandledCrystalSeq)
         {
@@ -264,9 +265,10 @@ public sealed partial class AutomationEngine
                 { StopOwnNavigation(); southNext = now + 1; }
                 return;
             }
+            if(ownsNavigation && now-southProgressAt<3)return;
             if (now < southNext) return;
             if (game.Mounted) { host.Dismount(); southNext = now + 2; return; }
-            if (!host.NavigationReady(Navigator.Vnavmesh)) return;
+            if (!host.NavigationReady()) return;
             if (southWalks >= 3 + southReapproaches)
             {
                 EnterSouthSettling(now, fallbackToMove,
@@ -277,12 +279,11 @@ public sealed partial class AutomationEngine
                 return;
             }
             var approach = ComputeCrystalApproachTarget(game.Position, sourceCrystal, southProbe, southReapproaches);
-            navigator = Navigator.Vnavmesh;
             southWalks++;
             southNext = now + 10;
             southProgressAt = now;
             southProgress = game.Position;
-            ownsNavigation = host.Navigate(approach, navigator);
+            ownsNavigation = host.Navigate(approach);
             host.Notify($"南岛续罐接近{sourceCrystal.Name}魔路 {southWalks}/{3 + southReapproaches}（补近{southReapproaches}/2），目标={approach}，受理={ownsNavigation}（{FormatCrystalProbeLog(southProbe, sourceCrystal)}）。");
             return;
         }

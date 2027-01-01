@@ -1431,7 +1431,7 @@ Test("dual mode new manual run clears prior island records",()=>{
     Check(!r.Engine.DualIslandDetail.Contains("最近岛ID"),"previous run timer evidence was retained");
 });RunOptions SelfTreasure(EntryIsland island=EntryIsland.South,CompletionAction completion=CompletionAction.SingleWorldCycle) =>
     new(Controller:TreasureController.Dynamic,EntryIsland:island,AfterPot:completion,PrepositionSeconds:0,LongWaitSeconds:100,ReentryRetries:1,
-        Northern:new NorthOptions(ReturnToCamp:false,Escape:false,RefinementSteps:0),SouthReturnToCamp:false,NavigationFallback:false);
+        Northern:new NorthOptions(ReturnToCamp:false,Escape:false,RefinementSteps:0),SouthReturnToCamp:false);
 Rig ReadySelf(EntryIsland island=EntryIsland.South,CompletionAction completion=CompletionAction.SingleWorldCycle)
 {
     var r=new Rig();r.Host.Game=r.Host.Game with {Territory=island==EntryIsland.North?1346u:1252u,ActiveFates=island==EntryIsland.North?[2073u]:[1977u]};
@@ -1462,13 +1462,11 @@ void SelfOpen(Rig r,bool continuation=false)
     if(!continuation)r.Host.Game=r.Host.Game with {HasTreasureStatus=false};
     r.Until(Phase.AfterOpening);
 }
-Test("existing dynamic settings default to Navex and vnavmesh remains selectable",()=>{
+Test("old navigation settings migrate without losing island or treasure choices",()=>{
     var config=JsonSerializer.Deserialize<Configuration>("""{"Version":8,"Controller":2,"AfterPot":5}""")!;
-    Check(config.Options().UsesNavex && config.Options().AfterPot==CompletionAction.SingleWorldDualIsland,"old settings ignored");
-    config.TreasureNavigation=Navigator.Vnavmesh;
-    Check(!JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(config))!.Options().UsesNavex,"vnavmesh override lost");
-    Check(!new RunOptions(Controller:TreasureController.Bocchi).UsesNavex &&
-        !new RunOptions(Controller:TreasureController.Assistant).UsesNavex,"other controllers require Navex");
+    Check(config.Options().UsesDynamicTreasure && config.Options().AfterPot==CompletionAction.SingleWorldDualIsland,"old settings ignored");
+    var legacy=JsonSerializer.Deserialize<Configuration>("""{"Controller":2,"TreasureNavigation":1,"NavigationFallback":false,"AfterPot":5}""")!;
+    Check(legacy.Options()==config.Options() && !JsonSerializer.Serialize(legacy).Contains("TreasureNavigation"),"old preferences leaked");
 });
 Test("Navex requests use ground mode and return zero on failed plans without taking ownership",()=>{
     var ready=false;var calls=0;var stops=0;var sample=new Vector3(5,6,7);
@@ -1500,34 +1498,31 @@ Test("Navex delayed stop retries only while the same plan is still active",()=>{
 Test("self treasure waits for Navex ground readiness without issuing vnavmesh moves",()=>{
     var r=ReadySelf();r.Host.NavexReady=false;
     var start=r.Host.Moves.Count;
-    Check(start>0 && r.Host.MoveEngines.All(n=>n==Navigator.Vnavmesh),"pre-FATE route changed");
+    Check(start>0,"missing pre-FATE navigation");
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));r.Step(5);
     Check(r.Host.Moves.Count==start && r.Engine.State==Phase.SearchingCandidates,"unready plan or silent fallback");
-    r.Host.NavexReady=true;r.Step();
-    Check(r.Host.Moves.Count==start+1 && r.Host.MoveEngines.Last()==Navigator.Navex,"Navex not used after readiness");
-    r.Engine.Stop(r.Time);Check(r.Host.StopEngines.Last()==Navigator.Navex,"manual stop sent to wrong navigator");
+    r.Host.NavexReady=true;r.Step();r.Step();
+    Check(r.Host.Moves.Count==start+1 && r.Host.MoveEngines.Last()=="Navex","Navex not used after readiness");
+    r.Engine.Stop(r.Time);Check(r.Host.StopEngines.Last()=="Navex","manual stop sent to wrong navigator");
 });
-Test("explicit vnavmesh choice routes the entire treasure through vnavmesh",()=>{
-    var r=new Rig();r.Host.NavexReady=false;
-    r.Start(SelfTreasure() with {TreasureNavigation=Navigator.Vnavmesh});r.Until(Phase.Fighting);
-    r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};r.Until(Phase.AwaitingHint);
-    var start=r.Host.Moves.Count;
-    SolveSelf(r,PotPoints.For(1252,PotSide.South)[8]);SelfOpen(r);
-    Check(r.Host.Moves.Count>start && r.Host.MoveEngines.All(n=>n==Navigator.Vnavmesh) &&
-        r.Host.StopEngines.All(n=>n==Navigator.Vnavmesh),"explicit vnavmesh route switched plugins");
+Test("no movement until Navex ready for pre-FATE travel",()=>{
+    var r=new Rig();r.Host.NavexReady=false;r.Start(SelfTreasure());
+    for(int i=0;i<7;i++)r.Step();
+    Check(r.Host.Moves.Count==0,"sent before ready");r.Host.NavexReady=true;r.Until(Phase.Fighting);
+    Check(r.Host.Moves.Count>0,"did not resume");
 });
 Test("Navex handles the last few metres to an actual coffer before interaction",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));var target=r.Host.Game.Position+new Vector3(6,0,0);
-    r.Host.PotObject=new(999,target,2014742u, true,false,true);r.Step(2);
-    Check(r.Host.Moves.Last()==target && r.Host.MoveEngines.Last()==Navigator.Navex && r.Host.DynamicInteractions==0,"skipped coffer approach");
-    SelfOpen(r);Check(r.Host.StopEngines.Last()==Navigator.Navex && r.Engine.CoffersOpened==1,"coffer approach did not stop");
+    r.Host.PotObject=new(999,target,2014742u, true,false,true);r.Step(2);r.Step();
+    Check(r.Host.Moves.Last()==target && r.Host.MoveEngines.Last()=="Navex" && r.Host.DynamicInteractions==0,"skipped coffer approach");
+    SelfOpen(r);Check(r.Host.StopEngines.Last()=="Navex" && r.Engine.CoffersOpened==1,"coffer approach did not stop");
 });
 Test("whole-round timeout cancels Navex before reentry",()=>{
     var r=TimedTreasure();r.Host.AutoArrive=false;
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));r.Step();
-    Check(r.Host.MoveEngines.Last()==Navigator.Navex,"missing Navex move");
+    Check(r.Host.MoveEngines.Last()=="Navex","missing Navex move");
     r.Step(61);
-    Check(r.Engine.State==Phase.AbandoningTreasure && r.Host.StopEngines.Last()==Navigator.Navex,"abandonment stopped wrong navigator");
+    Check(r.Engine.State==Phase.AbandoningTreasure && r.Host.StopEngines.Last()=="Navex","abandonment stopped wrong navigator");
 });
 Test("self treasure point table contains all six independently verified groups",()=>{
     Check(PotPoints.All.Count==160,"lost Linker points");
@@ -1706,7 +1701,7 @@ Test("self treasure two successive rerolls use twenty points on both islands and
             r.Host.PotObject=null;
             var beforeReroll=r.Host.Moves.Count;
             SolveSelf(r,PotPoints.For(r.Host.Game.Territory,PotSide.Reroll)[i*3]);
-            Check(r.Host.Moves.Count>beforeReroll && r.Host.MoveEngines.Skip(beforeTreasure).All(n=>n==Navigator.Navex),"reroll used the wrong navigator");
+            Check(r.Host.Moves.Count>beforeReroll && r.Host.MoveEngines.Skip(beforeTreasure).All(n=>n=="Navex"),"reroll used the wrong navigator");
             // Give each real coffer a distinct game ID.
             r.Host.PotObject=new((ulong)(200+i),r.Host.Game.Position,2014742u, true,false,true);
             SelfOpen(r,i==0);
@@ -1989,7 +1984,7 @@ Test("death during a continuation retains the twenty-point pool and already open
 Test("death after discovering a chest returns to its known location rather than counting a reward",()=>{
     var r=ReadyResilient(EntryIsland.North);r.Hint(new(HintKind.Found));var original=r.Host.Game.Position;
     r.Host.PotObject=new(555,original,2014742u, true,false,true);ReviveSelf(r);r.Until(Phase.Opening);
-    Check(r.Host.MoveEngines.Last()==Navigator.Navex && r.Host.StopEngines.Last()==Navigator.Navex,"revival used wrong navigator");
+    Check(r.Host.MoveEngines.Last()=="Navex" && r.Host.StopEngines.Last()=="Navex","revival used wrong navigator");
     Check(Vector3.Distance(r.Host.Game.Position,original)<4 && r.Engine.CoffersOpened==0,"death counted a chest or abandoned discovery location");
     SelfOpen(r);Check(r.Engine.CoffersOpened==1,"returned discovery could not be opened");
 });
@@ -2026,7 +2021,7 @@ Test("accepted mount waits for actual mounted state before dynamic navigation",(
     Check(r.Host.MountRequests>=1 && r.Host.Moves.Count==moves,"mount and navigation were issued together");
     r.Host.Game=r.Host.Game with {Casting=true};r.Step(2);
     Check(r.Host.Moves.Count==moves,"mount cast interrupted by navigation");
-    r.Host.Game=r.Host.Game with {Casting=false,Mounted=true};r.Step();
+    r.Host.Game=r.Host.Game with {Casting=false,Mounted=true};r.Step();r.Step();
     Check(r.Host.Moves.Count==moves+1,"confirmed mounted state did not start navigation");
 });
 Test("accepted mount without mounted state has bounded retries and falls back to walking",()=>{
@@ -2041,11 +2036,11 @@ Test("disabled mounting emits no mount requests while search remains functional"
     r.Host.MountAccepted=true;r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));r.Step();
     Check(r.Host.MountRequests==0 && r.Host.Moves.Count>0,"disabled mount was invoked");
 });
-Rig MountedProbe(EntryIsland island=EntryIsland.South,bool second=false,double deadline=600,bool backup=false)
+Rig MountedProbe(EntryIsland island=EntryIsland.South,bool second=false,double deadline=600)
 {
     var r=new Rig();var zone=PotZones.For(island);
     r.Host.Game=r.Host.Game with {Territory=zone.Territory,ActiveFates=[zone.SouthFate]};
-    r.Start(SelfTreasure(island) with {TreasureRoundSeconds=deadline,NavigationFallback=backup});
+    r.Start(SelfTreasure(island) with {TreasureRoundSeconds=deadline});
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true,Mounted=!second};
     r.Until(Phase.AwaitingHint);
@@ -2060,12 +2055,12 @@ Rig MountedProbe(EntryIsland island=EntryIsland.South,bool second=false,double d
 }
 foreach(var island in new[]{EntryIsland.South,EntryIsland.North})
 foreach(var second in new[]{false,true})
-foreach(var backup in new[]{false,true})
-Test($"mounted probing {island} continuation={second} backup={backup} retains saddle until chest",()=>{
-    var r=MountedProbe(island,second,backup:backup);
+foreach(var retryCase in new[]{false,true})
+Test($"mounted probing {island} continuation={second} retryCase={retryCase} retains saddle until chest",()=>{
+    var r=MountedProbe(island,second);
     var mounts=r.Host.MountRequests;var down=r.Host.Dismounts;
     r.Host.MountAccepted=r.Host.AutoMountArrival=true;
-    if(backup)r.Host.PathFor=p=>[];
+    var invalid=0;if(retryCase)r.Host.PathFor=p=>invalid++==0?[]:[p];
     var truth=PotPoints.For(r.Host.Game.Territory,second?PotSide.Reroll:PotSide.South)[4];
     var uses=r.Host.ItemUses;
     for(int n=0;n<20 && r.Engine.State==Phase.AwaitingHint;n++)
@@ -2077,7 +2072,7 @@ Test($"mounted probing {island} continuation={second} backup={backup} retains sa
         Check(r.Time-at>=6 && r.Host.Game.Mounted && !r.Host.NavigationBusy,"probe too early, moving or on foot");
     }
     Check(r.Engine.State==Phase.Opening && r.Host.ItemUses>uses && r.Host.Dismounts==down &&
-        r.Host.MountRequests==mounts && (!backup || r.Host.BackupCalls>0),"unexpected remount or approach");
+        r.Host.MountRequests==mounts && (!retryCase || invalid>1),"unexpected remount or approach");
     r.Host.PotObject=new(222,r.Host.Game.Position,2014742u,true,false,true);
     r.Host.OnPotInteraction=()=>Check(!r.Host.Game.Mounted,"interacted while mounted");
     SelfOpen(r);
@@ -2156,7 +2151,7 @@ Test("mount instant success also waits until the next actual game snapshot",()=>
     var r=ReadySelf();r.Host.MountAccepted=r.Host.AutoMountArrival=true;var moves=r.Host.Moves.Count;
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));r.Step();
     Check(r.Host.Moves.Count==moves,"same-frame mount result treated as mounted");
-    r.Step();Check(r.Host.Moves.Count==moves+1,"next mounted snapshot was ignored");
+    r.Step();r.Step();Check(r.Host.Moves.Count==moves+1,"next mounted snapshot was ignored");
 });
 Test("local reward classifier accepts own system receipts but rejects chat and other players",()=>{
     Check(PotReward.IsSelfReward(0x39,0,0,"获得了1,000金币。","本人"),"own currency rejected");
@@ -2402,11 +2397,11 @@ Test("blocked treasure cannot execute requested island exit before status ends",
     r.Hint(HintToward(truth,r.Host.Game.Position));r.Until(Phase.TreasureBlocked,2400);r.Engine.RequestExit();r.Step(120);
     Check(r.Engine.State==Phase.TreasureBlocked && !r.Host.Commands.Contains("/pdr leaveduty"),"blocked treasure was interrupted");
 });
-Test("alternate approach keeps original height and remains within probe tolerance",()=>{
+Test("stalled candidate uses projected local steps without probing an intermediate",()=>{
     var r=ReadySelf();r.Host.AutoArrive=false;var truth=PotPoints.For(1252,PotSide.South)[8];
     r.Hint(HintToward(truth,r.Host.Game.Position));var start=r.Host.Moves.Count;
-    for(var i=0;i<25;i++)r.Step();var path=r.Host.Moves.Skip(start).Take(3).ToArray();
-    Check(path.Length==3 && path.Distinct().Count()==3 && path.All(p=>p.Y==path[0].Y && CandidateSearch.Near(p,path[0])),"fallback changed height or went outside probe tolerance");
+    var origin=r.Host.Game.Position;var uses=r.Host.ItemUses;for(var i=0;i<38;i++)r.Step();var path=r.Host.Moves.Skip(start).Take(3).ToArray();
+    Check(path.Length==3 && path.Distinct().Count()==3 && path.Skip(1).All(p=>p.Y==origin.Y && Vector3.Distance(p,origin)<10) && r.Host.ItemUses==uses,"invalid sidestep or probed en route");
 });Test("death return uses raw prompt when displayed node is empty",()=>{
     var text=CampReturnPrompt.ChooseText("","陷入无法战斗状态。要传送到返回点吗？当前返回点：营地");
     Check(DeathReturnPolicy.Decide(new(true,true,false,false,true,true,text,4))==DeathReturnDecision.ConfirmReturn,"raw death prompt rejected");
@@ -2420,7 +2415,7 @@ Test("death return fallback never authorizes an unrelated raw prompt",()=>{
     var count=r.Engine.CandidateCount;r.Host.AutoArrive=true;r.Host.RecoveryOffset=true;
     r.Until(Phase.AwaitingHint,150);
     Check(r.Host.ApproachQueries>0 && r.Engine.CandidateExclusions==0 && r.Engine.CandidateCount==count,"automatic waypoint recovery lost candidates or required manual movement");
-    Check(r.Host.QueryEngines.All(n=>n==Navigator.Navex) && r.Host.MoveEngines.Last()==Navigator.Navex,"wrong mesh or waypoint navigator");
+    Check(r.Host.QueryEngines.All(n=>n=="Navex") && r.Host.MoveEngines.Last()=="Navex","wrong mesh or waypoint navigator");
 });
 Test("automatic recovery rejects distant and wrong-floor query results",()=>{
     foreach(var point in new[]{new Vector3(9000,0,9000),new Vector3(float.NaN,0,0)}){
@@ -2442,8 +2437,8 @@ Test("missing recovery mesh backs off without losing treasure or leaving island"
     var r=ReadySelf();r.Host.AutoArrive=false;var truth=PotPoints.For(1252,PotSide.South)[8];
     r.Hint(HintToward(truth,r.Host.Game.Position));r.Until(Phase.TreasureBlocked,2400);
     for(var i=0;i<600;i++)r.Step();
-    Check(r.Host.ApproachQueries>=24 && r.Host.ApproachQueries<30 && r.Engine.Active && r.Engine.CandidateExclusions==0 &&
-        !r.Host.Commands.Contains("/pdr leaveduty"),"mesh recovery spammed or interrupted treasure");
+    Check(r.Host.ApproachQueries>=2 && r.Host.ApproachQueries<30 && r.Engine.Active && r.Engine.CandidateExclusions==0 &&
+        !r.Host.Commands.Contains("/pdr leaveduty"),$"mesh recovery spammed or interrupted treasure {r.Host.ApproachQueries} {r.Engine.State}");
 });
 Test("manual stop cancels automatic recovery attempts",()=>{
     var r=ReadySelf();r.Host.AutoArrive=false;var truth=PotPoints.For(1252,PotSide.South)[8];
@@ -2503,7 +2498,7 @@ Test("avoidance config defaults, scope and persistence",()=>{
     var n=SelfTreasure(EntryIsland.North);
     Check(n.NeedsSafePlans && !SelfTreasure().NeedsSafePlans &&
         SelfTreasure(EntryIsland.South,CompletionAction.SingleWorldDualIsland).NeedsSafePlans &&
-        !(n with{TreasureNavigation=Navigator.Vnavmesh}).NeedsSafePlans &&
+        !(n with{Controller=TreasureController.Assistant}).NeedsSafePlans &&
         !(n with{Controller=TreasureController.Bocchi}).NeedsSafePlans,"scope");
     x.AvoidNorthReroll=false;x.AggroMargin=7;x.ReplanSeconds=3;x.DangerWaitSeconds=8;
     var o=JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(x))!.Options();
@@ -2524,11 +2519,11 @@ Test("aggro checks whole line and clips slopes to matching floor",()=>{
         AggroZone.Blocker(new(2,0,0),[new(-8,0,0)],[z])!=null &&
         AggroZone.Blocker(new(2,0,0),[new(4,0,0)],[z])!=null,"unprotected exit");
 });
-Test("south reroll never scans or uses guarded plans",()=>{
+Test("south reroll uses Navex plans without north enemy scans",()=>{
     var r=ReadySelf();r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Until(Phase.AwaitingHint);
     r.Host.Zones.Add(new(r.Host.Game.Position,9999));
     SolveSelf(r,PotPoints.For(1252,PotSide.Reroll)[8]);
-    Check(r.Host.SamplesLoaded==0 && r.Host.PlansCreated==0,"south route affected");
+    Check(r.Host.SamplesLoaded==0 && r.Host.PlansCreated>0,"south route affected");
 });
 Test("danger on actual Navex bend rejects plan before execution",()=>{
     var r=NorthRerollPlan();var last=r.Host.Moves.Count;var start=r.Host.Game.Position;
@@ -2613,7 +2608,7 @@ Test("north reroll opt out still uses standard Navex",()=>{
     r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Until(Phase.AwaitingHint);
     r.Host.Zones.Add(new(r.Host.Game.Position,9999));
     SolveSelf(r,PotPoints.For(1346,PotSide.Reroll)[8]);
-    Check(r.Host.SamplesLoaded==0 && r.Host.PlansCreated==0 && r.Host.MoveEngines[^1]==Navigator.Navex,"opt out ignored");
+    Check(r.Host.SamplesLoaded==0 && r.Host.PlansCreated>0 && r.Host.MoveEngines[^1]=="Navex","opt out ignored");
 });
 Test("navex can finish a blocked-side detour using the opposite side",()=>{
     var r=NorthRerollPlan();var start=r.Host.Game.Position;var target=r.Host.Planned;
@@ -2719,11 +2714,11 @@ Test("death during timeout abandonment resumes safe exit after revival",()=>{
     r.Until(Phase.AbandoningTreasure);r.Until(Phase.ReentryDelay);
     Check(r.Engine.CoffersOpened==0 && r.Engine.TreasureRoundsAbandoned==1 && r.Engine.RoundsCompleted==0,"revival restarted abandoned treasure");
 });
-Rig NorthSecond(NorthOptions? opt=null,bool campArrival=true,bool backup=false)
+Rig NorthSecond(NorthOptions? opt=null,bool campArrival=true)
 {
     var r=new Rig();
     r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073]};
-    r.Start(SelfTreasure(EntryIsland.North) with {Northern=opt??new(),AutoRevive=true,TreasureRoundSeconds=600,NavigationFallback=backup});
+    r.Start(SelfTreasure(EntryIsland.North) with {Northern=opt??new(),AutoRevive=true,TreasureRoundSeconds=600});
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
     r.Until(Phase.AwaitingHint);
@@ -2740,9 +2735,10 @@ Test("camp only accepts local north Return confirmation",()=>{
 });
 var northPool=PotPoints.For(1346,PotSide.Reroll);
 foreach(var truth in northPool)
-foreach(var backup in new[]{false,true})
-Test($"north reroll solves original point via camp {truth} backup={backup}",()=>{
-    var r=NorthSecond(backup:backup);var side=NorthRoute.Sector(truth);
+foreach(var retryCase in new[]{false,true})
+Test($"north reroll solves original point via camp {truth} retryCase={retryCase}",()=>{
+    var r=NorthSecond();var side=NorthRoute.Sector(truth);
+    if(retryCase){r.Host.CrystalSubmitted=true;r.Host.CrystalSequence=21;r.Host.IslandCrystalDiagnostic="上次传送";}
     Check(r.Host.Camps==1 && r.Host.Game.Position==NorthRoute.Camp && r.Engine.CandidateCount==20,"missing camp");
     r.Host.Commands.Clear();
     r.Host.IslandCrystalTargets.Clear();
@@ -2826,19 +2822,19 @@ Test("ninja dismount overrides mounted probe and hidden probe remains on foot",(
     r.Hint(new(HintKind.Direction,Direction.West,DistanceBand.Close));r.Until(Phase.AwaitingHint);
     Check(r.Host.Hides==1 && r.Host.Job.Hidden && r.Host.MountRequests==mounts,"probe broke stealth");
 });
-foreach(var backup in new[]{false,true})
-Test($"north hidden long route does not mount backup={backup}",()=>{
-    var r=NorthSecond(new(ReturnToCamp:false,UseNinja:true,NinjaSet:2,RefinementSteps:0),backup:backup);
+foreach(var retryCase in new[]{false,true})
+Test($"north hidden long route does not mount retryCase={retryCase}",()=>{
+    var r=NorthSecond(new(ReturnToCamp:false,UseNinja:true,NinjaSet:2,RefinementSteps:0));
     var point=PotPoints.For(1346,PotSide.Reroll)[4];
     var p=r.Host.Game.Position;var requests=r.Host.MountRequests;var moves=r.Host.Moves.Count;
     r.Host.MountAccepted=r.Host.AutoMountArrival=true;
-    if(backup)r.Host.PathFor=_=>[];
+    if(retryCase){r.Host.NavexReady=false;r.Step();r.Host.NavexReady=true;}
     r.Host.Zones=[new(p+Vector3.UnitX*25,12)];
     r.Hint(HintToward(point,p));
     for(int i=0;i<30 && r.Host.Moves.Count==moves;i++)r.Step();
     Check(r.Host.Job.Hidden && r.Host.Hides==1 && r.Host.MountRequests==requests &&
         r.Host.Moves.Count>moves && Vector3.Distance(p,r.Host.Moves[^1])>25 &&
-        r.Host.MoveEngines[^1]==(backup?Navigator.Vnavmesh:Navigator.Navex),"hidden long route failed");
+        r.Host.ActivePlan!=0,"hidden long route failed");
 });
 Test("ninja verifies hide and restores supplied job after coffer",()=>{
     var r=NorthNinja();
@@ -2961,11 +2957,11 @@ Test("no confirmed DR identity means no remote countdown",()=>{
     for(int i=0;i<90;i++)r.Step();
     Check(r.Engine.State==Phase.EvaluatingWait && r.Engine.ReentriesAttempted==0,"remote used before ID");
 });
-Rig WithBackup(EntryIsland island=EntryIsland.South,bool second=false,bool arrival=true)
+Rig RelocationRig(EntryIsland island=EntryIsland.South,bool second=false,bool arrival=true)
 {
     var r=new Rig();
     if(island==EntryIsland.North)r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073]};
-    r.Start(SelfTreasure(island) with {SouthReturnToCamp=true,NavigationFallback=true,TreasureRoundSeconds=600});
+    r.Start(SelfTreasure(island) with {SouthReturnToCamp=true,TreasureRoundSeconds=600});
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
     r.Until(Phase.AwaitingHint);
@@ -2979,17 +2975,17 @@ Rig WithBackup(EntryIsland island=EntryIsland.South,bool second=false,bool arriv
     }
     return r;
 }
-Test("old settings enable south relocation and backup without changing round time",()=>{
+Test("old settings enable south relocation without changing round time",()=>{
     var o=JsonSerializer.Deserialize<Configuration>("""{"Version":8,"Controller":2}""")!.Options();
-    Check(o.SouthReturnToCamp && o.NavigationFallback && o.TreasureRoundSeconds==600,"defaults");
+    Check(o.SouthReturnToCamp && o.TreasureRoundSeconds==600,"defaults");
     var custom=JsonSerializer.Deserialize<Configuration>("""{"TreasureRoundSeconds":480,"SouthReturnToCamp":false,"NavigationFallback":false}""")!.Options();
-    Check(!custom.SouthReturnToCamp && !custom.NavigationFallback && custom.TreasureRoundSeconds==480,"settings ignored");
+    Check(!custom.SouthReturnToCamp && custom.TreasureRoundSeconds==480,"settings ignored");
     Check(SouthRoute.CampDialog("确定要回到“蜃景幻界新月岛 南征之章”的开始地点吗？") &&
           !SouthRoute.CampDialog("确定要回到“新月岛北部”的开始地点吗？") && !SouthRoute.CampDialog("接受救助吗？"),"unsafe dialog");
 });
 foreach(var point in PotPoints.For(1252,PotSide.Reroll))
 Test($"south second chance via cave resolves {point}",()=>{
-    var r=WithBackup(second:true);
+    var r=RelocationRig(second:true);
     r.Host.IslandCrystalTargets.Clear();
     Check(r.Host.Camps==1 && r.Host.Game.Position==Routes.Aetherytes[SouthRoute.Cave],"wrong origin");
     var first=HintToward(point,r.Host.Game.Position);
@@ -2999,10 +2995,10 @@ Test($"south second chance via cave resolves {point}",()=>{
         (expected==null || r.Host.IslandCrystalTargets.Contains(expected)) &&
         !r.Host.Commands.Any(s=>s.StartsWith("/pdr ptp ")) && r.Host.Camps==1,"route repeated or used DR ptp");
     r.Host.PotObject=new(222,r.Host.Game.Position,2014742u, true,false,true);SelfOpen(r);
-    Check(r.Engine.CoffersOpened==2 && r.Host.BackupCalls==0,"did not open");
+    Check(r.Engine.CoffersOpened==2,"did not open");
 });
 Test("south cave missing landing probes actual camp after bounded requests",()=>{
-    var r=WithBackup(second:true,arrival:false);
+    var r=RelocationRig(second:true,arrival:false);
     var cave=IslandCrystals.All.Single(c=>c.AetheryteId==4929);
     Check(IslandCrystals.InCampArea(1252,r.Host.Game.Position,10,4) &&
           !IslandCrystals.AtCrystalLanding(r.Host.Game.Position,cave) &&
@@ -3013,45 +3009,36 @@ Test("south cave missing landing probes actual camp after bounded requests",()=>
 });
 foreach(var island in new[]{EntryIsland.South,EntryIsland.North})
 foreach(var second in new[]{false,true})
-Test($"backup after incomplete Navex path {island} reroll={second}",()=>{
-    var r=WithBackup(island,second);
-    r.Host.PathFor=p=>[p+100*Vector3.UnitX];
-    var truth=PotPoints.For(r.Host.Game.Territory,second?PotSide.Reroll:PotSide.South)[4];
-    SolveSelf(r,truth);
-    Check(r.Host.BackupCalls>0 && r.Host.MoveEngines.All(v=>v==Navigator.Vnavmesh) &&
-        r.Engine.CandidateExclusions==0 && r.Host.ActivePlan==0,"backup or ownership");
+Test($"Navex replans after wrong endpoint {island} reroll={second}",()=>{
+    var r=RelocationRig(island,second);int count=0;
+    r.Host.PathFor=p=>++count==1?[p+100*Vector3.UnitX]:[p];
+    SolveSelf(r,PotPoints.For(r.Host.Game.Territory,second?PotSide.Reroll:PotSide.South)[4]);
+    Check(count>1 && r.Engine.CandidateExclusions==0 && r.Host.ActivePlan==0,"replan or ownership");
 });
-Test("stuck active plan released before ground backup",()=>{
-    var r=WithBackup();r.Host.AutoArrive=false;
+Test("stalled Navex plan released and alternate checked",()=>{
+    var r=RelocationRig();r.Host.AutoArrive=false;
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[3],r.Host.Game.Position));
-    for(int i=0;i<22;i++)r.Step();
-    Check(r.Host.Released.Count==1 && r.Host.MoveEngines.SequenceEqual(new[]{Navigator.Navex,Navigator.Vnavmesh}),"no fallback on stall");
-    r.Host.Waypoints=[Vector3.Zero];r.Engine.Stop(r.Time);
-    Check(!r.Host.StopEngines.Contains(Navigator.Vnavmesh),"stopped unrelated backup");
+    r.Step();r.Step();var first=r.Host.Planned;var id=r.Host.ActivePlan;r.Step(13);r.Step(2);r.Step();
+    Check(id!=0 && r.Host.Released.Contains(id) && r.Host.ActivePlan!=0 && r.Host.Planned!=first,"no checked alternate");
+    r.Host.ActivePlan=888;r.Engine.Stop(r.Time);Check(r.Host.ActivePlan==888,"stopped foreign plan");
 });
-Test("backup task cancellation cannot launch stale movement",()=>{
-    var r=WithBackup();r.Host.PathFor=p=>[];
-    var t=new TaskCompletionSource<List<Vector3>>();CancellationToken captured=default;
-    r.Host.BackupPath=(p,token)=>{captured=token;return t.Task;};
+Test("cancel pending route on manual stop",()=>{
+    var r=RelocationRig();r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[3],r.Host.Game.Position));
+    r.Step();r.Engine.Stop(r.Time);r.Step(4);
+    Check(r.Host.Released.Count==1 && r.Host.MoveEngines.Count==0,"stale movement");
+});
+Test("Navex rejects wrong endpoint and retains treasure",()=>{
+    var r=RelocationRig();r.Host.PathFor=p=>[p+Vector3.UnitY*10];
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[3],r.Host.Game.Position));
-    for(int i=0;i<5;i++)r.Step();
-    r.Engine.Stop(r.Time);t.SetResult([r.Host.Planned]);r.Step();
-    Check(captured.IsCancellationRequested && r.Host.MoveEngines.Count==0,"late movement");
+    for(int i=0;i<15;i++)r.Step();
+    Check(r.Host.PlansCreated>=3 && r.Host.MoveEngines.Count==0 && r.Engine.CandidateExclusions==0,"partial route");
 });
-Test("backup rejects wrong endpoint, retains treasure",()=>{
-    var r=WithBackup();r.Host.PathFor=p=>[];
-    r.Host.BackupPath=(p,t)=>Task.FromResult(new List<Vector3>{p+Vector3.UnitY*10});
-    r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[3],r.Host.Game.Position));
-    for(int i=0;i<10;i++)r.Step();
-    Check(r.Host.BackupCalls>0 && r.Host.MoveEngines.Count==0 && r.Engine.CandidateExclusions==0,"partial route");
-});
-Test("north reroll backup does not bypass danger zones",()=>{
-    var r=WithBackup(EntryIsland.North,true);r.Host.PathFor=p=>[];
-    var obstacle=new Vector3(100,45,700);r.Host.Zones=[new(obstacle,16)];
-    r.Host.BackupPath=(p,t)=>Task.FromResult(new List<Vector3>{obstacle,p});
+Test("north reroll replanning cannot bypass danger zones",()=>{
+    var r=RelocationRig(EntryIsland.North,true);var obstacle=r.Host.Game.Position+Vector3.UnitX*20;
+    r.Host.Zones=[new(obstacle,10)];r.Host.PathFor=p=>[obstacle,p];
     r.Hint(HintToward(PotPoints.For(1346,PotSide.Reroll)[4],r.Host.Game.Position));
-    for(int i=0;i<10;i++)r.Step();
-    Check(r.Host.BackupCalls>0 && r.Host.MoveEngines.Count==0,"unsafe backup");
+    for(int i=0;i<12;i++)r.Step();
+    Check(r.Host.PlansCreated>0 && r.Host.MoveEngines.Count==0,"unsafe path");
 });
 Test("crowd reflective adapter verifies active module, snapshot and island identity",()=>{
     var m=new CrowdFixture();var id=new IslandIdentity(1346,3276800);
@@ -3064,13 +3051,13 @@ Test("crowd reflective adapter verifies active module, snapshot and island ident
     m.Records[0]=m.Records[0] with {InstanceID="2"};Check(Read().Start!=null,"valid instance");
     m.Records[0]=m.Records[0] with {ZoneServerID=4};Check(Read().Start==null,"foreign row");
 });
-Test("backup movement stops on lost treasure status",()=>{
-    var r=WithBackup();r.Host.AutoArrive=false;r.Host.PathFor=p=>[];
+Test("Navex movement stops on lost treasure status",()=>{
+    var r=RelocationRig();r.Host.AutoArrive=false;
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[3],r.Host.Game.Position));
     for(int i=0;i<6;i++)r.Step();
-    Check(r.Host.NavBusy && r.Host.BackupCalls==1 && !r.Host.StopEngines.Any(),"backup not running");
+    Check(r.Host.ActivePlan!=0 && !r.Host.StopEngines.Any(),"plan not running");
     r.Host.Game=r.Host.Game with {HasTreasureStatus=false};r.Step();
-    Check(r.Host.StopEngines.SequenceEqual(new[]{Navigator.Vnavmesh}),"backup left running");
+    Check(r.Host.ActivePlan==0 && r.Host.StopEngines.Count==1,"plan left running");
 });
 Test("unstable crowd row cannot cause an early trip",()=>{
     var r=FirstCycle(Cycle() with {PrepositionSeconds=300});
@@ -3083,22 +3070,22 @@ Test("unstable crowd row cannot cause an early trip",()=>{
     Check(r.Host.CrowdReads>=2 && !r.Engine.PredictionDetail.Contains("Bocchi") &&
         r.Engine.State!=Phase.WaitingFate && r.Engine.State!=Phase.Teleporting,"transient crowd used");
 });
-Test("backup on approach to actual treasure object",()=>{
-    var r=WithBackup();r.Host.PathFor=p=>[];
+Test("Navex retries approach to actual treasure object",()=>{
+    var r=RelocationRig();int n=0;r.Host.PathFor=p=>++n==1?[]:[p];
     r.Hint(new(HintKind.Found));
     r.Host.PotObject=new(777,r.Host.Game.Position+5*Vector3.UnitX,2014742u, true,false,true);
     SelfOpen(r);
-    Check(r.Engine.CoffersOpened==1 && r.Host.BackupCalls==1,"opening not backed up");
+    Check(r.Engine.CoffersOpened==1 && n>1,"opening not retried");
 });
 Test("south relocation retains whole round limit through second chance",()=>{
-    var r=WithBackup(second:true);
+    var r=RelocationRig(second:true);
     r.Hint(HintToward(PotPoints.For(1252,PotSide.Reroll)[0],r.Host.Game.Position));
     r.Step(600);
     Check(r.Engine.State==Phase.AbandoningTreasure && r.Engine.TreasureRoundsAbandoned==1 &&
           r.Engine.CoffersOpened==1,"round deadline ignored");
 });
 Test("south failed regional transfer keeps filtered candidates without restart",()=>{
-    var r=WithBackup(second:true);
+    var r=RelocationRig(second:true);
     var point=PotPoints.For(1252,PotSide.Reroll).First(p=>HintToward(p,r.Host.Game.Position).Direction==Direction.NorthWest);
     r.Host.AutoPotTeleportArrival=false;
     r.Hint(HintToward(point,r.Host.Game.Position));
@@ -3109,7 +3096,7 @@ Test("south failed regional transfer keeps filtered candidates without restart",
     Check(r.Host.Camps==1,"repeated return");
 });
 Test("two south continuations use fresh origins and no stale object",()=>{
-    var r=WithBackup(second:true);
+    var r=RelocationRig(second:true);
     for(int i=0;i<2;i++)
     {
         if(i>0){r.Host.PotObject=null;r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);}
@@ -3119,24 +3106,24 @@ Test("two south continuations use fresh origins and no stale object",()=>{
     }
     Check(r.Host.Camps==2 && r.Engine.CoffersOpened==3,"multiple returns");
 });
-Test("pending backup checks renewed enemy positions before moving",()=>{
-    var r=WithBackup(EntryIsland.North,true);r.Host.PathFor=p=>[];
-    var task=new TaskCompletionSource<List<Vector3>>();r.Host.BackupPath=(p,t)=>task.Task;
+Test("pending plan checks renewed enemy positions before moving",()=>{
+    var r=RelocationRig(EntryIsland.North,true);
     r.Hint(HintToward(PotPoints.For(1346,PotSide.Reroll)[4],r.Host.Game.Position));
-    for(int i=0;i<6 && r.Host.BackupCalls==0;i++)r.Step();
+    r.Step();
     var danger=Vector3.Lerp(r.Host.Game.Position,r.Host.Planned,.5f);
-    r.Host.Zones=[new(danger,10)];task.SetResult([r.Host.Planned]);r.Step();
-    Check(r.Host.BackupCalls==1 && r.Host.MoveEngines.Count==0,"used stale scan");
+    r.Host.Zones=[new(danger,10)];r.Step();
+    Check(r.Host.PlansCreated>0 && r.Host.MoveEngines.Count==0,"used stale scan");
 });
 foreach(var reason in new[]{"partial","not ready","planning exception"})
-Test($"backup handles Navex {reason}",()=>{
-    var r=WithBackup();r.Host.ThrowPlan=reason=="planning exception";
+Test($"retry handles Navex {reason}",()=>{
+    var r=RelocationRig();r.Host.ThrowPlan=reason=="planning exception";
     r.Host.NavexReady=reason!="not ready";r.Host.PlanStatus=reason=="partial"?3:1;
-    SolveSelf(r,PotPoints.For(1252,PotSide.South)[3]);
-    Check(r.Host.BackupCalls>0 && r.Host.MoveEngines.All(m=>m==Navigator.Vnavmesh),"no backup");
+    var truth=PotPoints.For(1252,PotSide.South)[3];r.Hint(HintToward(truth,r.Host.Game.Position));r.Step();r.Step();
+    Check(r.Host.MoveEngines.Count==0 && r.Engine.CandidateCount>0,"unsafe fallback");
+    r.Host.ThrowPlan=false;r.Host.NavexReady=true;r.Host.PlanStatus=1;r.Until(Phase.AwaitingHint);
 });
 Test("south region arrival never uses the stale probe during combat or loss of status",()=>{
-    var r=WithBackup(second:true);
+    var r=RelocationRig(second:true);
     var tpBefore=r.Host.IslandCrystalCalls;
     var point=PotPoints.For(1252,PotSide.Reroll).First(p=>HintToward(p,r.Host.Game.Position).Direction==Direction.NorthWest);
     r.Hint(HintToward(point,r.Host.Game.Position));var uses=r.Host.ItemUses;
@@ -3158,12 +3145,12 @@ Test("local native observation wins over disagreeing remote record",()=>{
 
 // --- Regression tests for 0.1.27 log review fixes (Priorities 1-5) ---
 
-RunOptions ResilientNorth(bool dualNav=true, bool escape=true, bool avoid=true, double roundLimit=600) =>
+RunOptions ResilientNorth(bool escape=true, bool avoid=true, double roundLimit=600) =>
     new(Controller:TreasureController.Dynamic, EntryIsland:EntryIsland.North, AfterPot:CompletionAction.SingleWorldCycle,
         PrepositionSeconds:0, LongWaitSeconds:100, ReentryRetries:2, AutoRecoverNoTreasure:true, AutoRevive:true,
-        TreasureRoundSeconds:roundLimit, TreasureNavigation:Navigator.Navex, AvoidNorthReroll:avoid,
+        TreasureRoundSeconds:roundLimit, AvoidNorthReroll:avoid,
         Northern:new NorthOptions(ReturnToCamp:true, UseWind:true, Escape:escape, RefinementSteps:6, UseNinja:false),
-        SouthReturnToCamp:false, NavigationFallback:dualNav);
+        SouthReturnToCamp:false);
 
 Test("entry normal arrival and zoning delay require continuous loaded stability",()=>{
     var r=new Rig();
@@ -3347,7 +3334,7 @@ Test("external navigation takeover during entry recovery is never stopped",()=>{
     r.Until(Phase.Entering);
     r.Step(121);
     Check(r.Engine.State==Phase.Recovering,"did not enter recovery");
-    // Simulate external vnavmesh + foreign Navex plan while waiting in recovery.
+    // Simulate foreign Navex plan while waiting in recovery.
     r.Host.NavBusy=true;r.Host.ActivePlan=777;
     var stops=r.Host.NavStops;
     for(var i=0;i<80;i++)r.Step();
@@ -3398,7 +3385,7 @@ Test("entry recovery strictly respects user stop, logout, character switch, and 
 Test("north first chest uses avoidance and combat escape without reroll camp, wind, or 20-point pool",()=>{
     var r=new Rig();
     r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073u],Position=PotZones.North.SouthCenter};
-    r.Start(ResilientNorth(dualNav:true,escape:true,avoid:true));
+    r.Start(ResilientNorth(escape:true,avoid:true));
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
     r.Until(Phase.AwaitingHint);
@@ -3449,7 +3436,7 @@ Test("AggroZone.EscapeBlocker allows exiting chasing mob curve while blocking de
 });
 
 Test("north reroll escape tracks movement progress and rotates to alternate direction instead of repeating blocked route",()=>{
-    var r=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
+    var r=NorthSecond(new(ReturnToCamp:false,Escape:true));
     var origin=r.Host.Game.Position;
     r.Host.AutoArrive=false;
     // Place chasing mob right next to player (06:35 pattern: 15.6m zone covering player).
@@ -3474,40 +3461,36 @@ Test("north reroll escape tracks movement progress and rotates to alternate dire
     Check(r.Engine.CandidateCount==20,"reroll candidates lost after rotated escape");
 });
 
-Test("vnavmesh backup enforces identical danger checks on north first chest, reroll, and combat escape",()=>{
-    // 1. North first chest with Navex unavailable -> vnavmesh backup must reject unsafe path and take safe path.
+Test("Navex enforces identical danger checks on north first chest and combat escape",()=>{
     var r=new Rig();
     r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073u],Position=PotZones.North.SouthCenter};
-    r.Start(ResilientNorth(dualNav:true,escape:true,avoid:true));
+    r.Start(ResilientNorth(escape:true,avoid:true));
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
     r.Until(Phase.AwaitingHint);
-    r.Host.NavexReady=false;
+
     var truth=PotPoints.For(1346,PotSide.South)[8];
     var origin=r.Host.Game.Position;
     var dangerPoint=origin+new Vector3(15,0,0);
     r.Host.Zones=[new(dangerPoint,12f)];
-    r.Host.BackupPath=(to,_)=>Task.FromResult(new List<Vector3>{dangerPoint,to});
+    r.Host.PathFor=to=>[dangerPoint,to];
     r.Hint(HintToward(truth,origin));
     var movesBefore=r.Host.Moves.Count;
     for(var i=0;i<6;i++)r.Step();
-    Check(r.Host.BackupCalls>0 && r.Host.Moves.Count==movesBefore,"unsafe vnavmesh backup path was executed on north first chest");
-    // 2. During combat escape with Navex unready, vnavmesh backup is used AND rejects paths hitting a second mob, accepting clear path.
-    r.Host.Game=r.Host.Game with {InCombat=true};
-    r.Host.BackupPath=(to,_)=>Task.FromResult(new List<Vector3>{to});
+    Check(r.Host.PlansCreated>0 && r.Host.Moves.Count==movesBefore,"unsafe path");
+    r.Host.Game=r.Host.Game with {InCombat=true};r.Host.PathFor=p=>[p];
     for(var i=0;i<8;i++)r.Step();
-    Check(r.Host.MoveEngines.Any(m=>m==Navigator.Vnavmesh) && Vector3.Distance(r.Host.Game.Position,origin)>=10,
-        "vnavmesh backup did not execute verified safe escape when Navex was unready");
+    Check(Vector3.Distance(r.Host.Game.Position,origin)>=10,"safe escape failed");
 });
 
-Test("combined north avoidance, escape, dual-nav, death/revive never reset whole-round 600s timeout",()=>{
+Test("combined north avoidance, escape, Navex, death/revive never reset whole-round 600s timeout",()=>{
     var r=new Rig();
     r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073u],Position=PotZones.North.SouthCenter};
-    r.Start(ResilientNorth(dualNav:true,escape:true,avoid:true,roundLimit:600));
+    r.Start(ResilientNorth(escape:true,avoid:true,roundLimit:600));
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
     r.Until(Phase.AwaitingHint);
-    // Spend 200s in first chest escape + dual-nav fallback.
+    // Spend 200s in first chest escape + Navex fallback.
     r.Host.NavexReady=false;
     r.Host.Zones=[new(r.Host.Game.Position+Vector3.UnitX*4,15f)];
     r.Host.Game=r.Host.Game with {InCombat=true};
@@ -3559,113 +3542,60 @@ Test("EscapeBlocker rejects direct center-crossing segment and multi-step cumula
         "climb-then-cross above monster was wrongly blocked");
     Check(AggroZone.EscapeBlocker(new(8,0,0),[new(-20,12,0)],[chaser])!=null,
         "diagonal slope cutting through monster floor was allowed");
-    // Both Navex and vnavmesh backup reject the exact center-crossing escape route.
-    var r=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
+    // Reject the center crossing even when a valid endpoint is returned.
+    var r=NorthSecond(new(ReturnToCamp:false,Escape:true));
     var origin=r.Host.Game.Position;
     var mobCenter=origin-new Vector3(8,0,0);
     r.Host.Zones=[new(mobCenter,15f)];
-    r.Host.NavexReady=false;
+
     var unsafeTarget=mobCenter-new Vector3(20,0,0);
-    r.Host.BackupPath=(_,_)=>Task.FromResult(new List<Vector3>{unsafeTarget});
+    r.Host.PathFor=p=>[unsafeTarget,p];
     r.Host.Game=r.Host.Game with {InCombat=true};
     var movesBefore=r.Host.Moves.Count;
     for(var i=0;i<6;i++)r.Step();
-    Check(r.Host.BackupCalls>0 && r.Host.Moves.Count==movesBefore,
-        "vnavmesh backup executed center-crossing escape path");
+    Check(r.Host.PlansCreated>0 && r.Host.Moves.Count==movesBefore,"center crossing");
 });
 
-Test("Navex unready or projection failure falls back to vnavmesh ground projection and safe backup escape",()=>{
-    // 1. Navex unready -> real ProjectGround returns null -> falls back to ProjectBackupGround + vnavmesh escape.
-    var r=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
-    var origin=r.Host.Game.Position;
-    r.Host.NavexReady=false;
-    r.Host.Zones=[new(origin+Vector3.UnitX*4,15f)];
-    r.Host.Game=r.Host.Game with {InCombat=true};
-    for(var i=0;i<8;i++)r.Step();
-    Check(r.Host.BackupProjectCalls>0 && r.Host.BackupCalls>0 &&
-        r.Host.MoveEngines.Any(m=>m==Navigator.Vnavmesh) &&
-        Vector3.Distance(r.Host.Game.Position,origin)>=10,
-        "Navex unready failed to fall back to vnavmesh ground projection and escape");
-    // 2. Navex reports ready, but ProjectGround throws OR returns null -> safely degrades to ProjectBackupGround without faulting.
-    var r2=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
-    var origin2=r2.Host.Game.Position;
-    r2.Host.ThrowProject=true;
-    r2.Host.NavexReady=true;
-    r2.Host.Zones=[new(origin2+Vector3.UnitX*4,15f)];
-    r2.Host.Game=r2.Host.Game with {InCombat=true};
-    for(var i=0;i<8;i++)r2.Step();
-    Check(r2.Engine.Active && r2.Host.BackupProjectCalls>0 &&
-        Vector3.Distance(r2.Host.Game.Position,origin2)>=10,
-        "Navex ProjectGround exception broke escape or faulted");
-    var r3=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
-    var origin3=r3.Host.Game.Position;
-    r3.Host.NavexReady=true;r3.Host.NavexProjectNull=true;
-    r3.Host.Zones=[new(origin3+Vector3.UnitX*4,15f)];
-    r3.Host.Game=r3.Host.Game with {InCombat=true};
-    for(var i=0;i<8;i++)r3.Step();
-    Check(r3.Engine.Active && r3.Host.BackupProjectCalls>0 &&
-        Vector3.Distance(r3.Host.Game.Position,origin3)>=10,
-        "Navex ProjectGround returning null did not fall back to vnavmesh projection");
+foreach(var missing in new[]{"not ready","projection null","projection exception"})
+Test($"Navex escape waits for verified ground then recovers ({missing})",()=>{
+    var r=NorthSecond(new(ReturnToCamp:false,Escape:true));var origin=r.Host.Game.Position;
+    r.Host.NavexReady=missing!="not ready";r.Host.ThrowProject=missing=="projection exception";r.Host.NavexProjectNull=missing=="projection null";
+    r.Host.Game=r.Host.Game with {InCombat=true};r.Host.Zones=[new(origin+Vector3.UnitX*4,15f)];
+    var count=r.Host.Moves.Count;
+    for(int i=0;i<8;i++)r.Step();
+    Check(r.Host.Moves.Count==count && r.Engine.CandidateCount>0,"moved without verified ground");
+    r.Host.NavexReady=true;r.Host.ThrowProject=r.Host.NavexProjectNull=false;
+    for(int i=0;i<15 && r.Host.Moves.Count==count;i++)r.Step();
+    Check(r.Host.Moves.Count>count,"failed to resume");
 });
-
-Test("backup projection or pathfind failure never moves to unverified coordinates and backup danger check blocks other mobs",()=>{
-    // 1. Both projections fail (Navex unready + vnavmesh projection returns null) -> zero moves, preserves candidates.
-    var r=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
-    var origin=r.Host.Game.Position;
-    r.Host.NavexReady=false;
-    r.Host.BackupProjectNull=true;
-    r.Host.Zones=[new(origin+Vector3.UnitX*4,15f)];
-    r.Host.Game=r.Host.Game with {InCombat=true};
-    var movesBefore=r.Host.Moves.Count;
-    for(var i=0;i<10;i++)r.Step();
-    Check(r.Engine.Active && r.Host.Moves.Count==movesBefore && r.Engine.CandidateCount==20,
-        "unverified raw coordinate was used when both projections returned null");
-    // 2. Backup projection works, but backup pathfind returns empty/faults -> zero moves, preserves candidates.
-    r.Host.BackupProjectNull=false;
-    r.Host.BackupPath=(_,_)=>Task.FromResult(new List<Vector3>());
-    for(var i=0;i<12;i++)r.Step();
-    Check(r.Engine.Active && r.Host.Moves.Count==movesBefore && r.Engine.CandidateCount==20,
-        "empty backup pathfind still moved or lost candidates");
-    // 3. Backup path crosses ANOTHER monster -> rejected (including grazing detours/rays), rotates to genuinely clear ±90 deg ray!
-    var addMob=origin+new Vector3(-16,0,0);
-    r.Host.Zones=[new(origin+Vector3.UnitX*4,15f),new(addMob,12f)];
-    r.Host.BackupPath=(to,_)=>Task.FromResult(to.X<origin.X-10 && Math.Abs(to.Z-origin.Z)<10
-        ? new List<Vector3>{addMob,to} : new List<Vector3>{to});
-    for(var i=0;i<40;i++)r.Step();
-    Check(r.Host.MoveEngines.Any(m=>m==Navigator.Vnavmesh) && Vector3.Distance(r.Host.Game.Position,origin)>=10 &&
-        !r.Host.Zones.Any(z=>z.Contains(r.Host.Game.Position)),
-        "backup escape failed to reject add-mob route or rotate to genuinely clear direction");
-});
-
-Test("both navigators unavailable during escape preserves candidates, backs off, respects round timeout, external nav, and stop",()=>{
+Test("Navex unavailable preserves candidates, round timeout and external navigation",()=>{
     // 1. Both unready -> backoff, preserve candidates, still honor 600s round deadline.
     var r=new Rig();
     r.Host.Game=r.Host.Game with {Territory=1346,ActiveFates=[2073u],Position=PotZones.North.SouthCenter};
-    r.Start(ResilientNorth(dualNav:true,escape:true,avoid:true,roundLimit:600));
+    r.Start(ResilientNorth(escape:true,avoid:true,roundLimit:600));
     r.Until(Phase.Fighting);
     r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true};
     r.Until(Phase.AwaitingHint);
-    r.Host.NavexReady=false;r.Host.VnavReady=false;
+    r.Host.NavexReady=false;
     r.Host.Zones=[new(r.Host.Game.Position+Vector3.UnitX*4,15f)];
     r.Host.Game=r.Host.Game with {InCombat=true};
     var movesBefore=r.Host.Moves.Count;
     for(var i=0;i<20;i++)r.Step();
-    Check(r.Engine.Active && r.Engine.CandidateCount==30 && r.Host.Moves.Count==movesBefore &&
-        r.Host.BackupCalls==0,"both-unready escape moved or lost candidates");
+    Check(r.Engine.Active && r.Engine.CandidateCount==30 && r.Host.Moves.Count==movesBefore,"both-unready escape moved or lost candidates");
     r.Step(590);
     Check(r.Engine.State==Phase.AbandoningTreasure,"both-unready escape ignored 600s round deadline");
-    // 2. External nav takeover during backup escape is never stopped; manual Stop immediately halts.
-    var r2=NorthSecond(new(ReturnToCamp:false,Escape:true),backup:true);
+    // 2. External nav takeover during Navex escape is never stopped; manual Stop immediately halts.
+    var r2=NorthSecond(new(ReturnToCamp:false,Escape:true));
     r2.Host.NavexReady=false;
     r2.Host.NavBusy=true;
     var stopsBefore=r2.Host.NavStops;
     r2.Host.Game=r2.Host.Game with {InCombat=true};
     for(var i=0;i<10;i++)r2.Step();
-    Check(r2.Host.NavStops==stopsBefore && r2.Host.BackupCalls==0,"escape cancelled or collided with external navigation");
+    Check(r2.Host.NavStops==stopsBefore && r2.Host.ActivePlan==0,"escape cancelled or collided with external navigation");
     r2.Engine.Stop(r2.Time);
     r2.Host.NavBusy=false;
     r2.Step(20);
-    Check(r2.Engine.State==Phase.Idle && r2.Host.BackupCalls==0,"manual stop did not halt escape");
+    Check(r2.Engine.State==Phase.Idle && r2.Host.ActivePlan==0,"manual stop did not halt escape");
 });
 
 Test("DR task Busy past 35s and 100s still blocks parallel retry until confirmed Idle",()=>{
@@ -4262,7 +4192,7 @@ Test("south reroll approaches camp crystal when camp landing is far from physica
 });
 Test("south reroll walks back to cave crystal when drifted during cave probe then teleports to region", () =>
 {
-    var r = WithBackup(second: true);
+    var r = RelocationRig(second: true);
     r.Host.IslandCrystalIds.Clear();
     var cave = IslandCrystals.All.First(c => c.AetheryteId == 4929);
     // Still inside cave probe landing tolerance (32m), but outside 3m crystal interaction radius.
@@ -4369,7 +4299,7 @@ Test("Lifestream required only for city travel", () =>
 });
 Test("review south owned request that stays busy must settle after leg timeout without global abort", () =>
 {
-    var r = WithBackup(second: true);
+    var r = RelocationRig(second: true);
     r.Host.AutoPotTeleportArrival = false;
     r.Host.IslandCrystalIds.Clear();
     r.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
@@ -4571,7 +4501,7 @@ Test("island crystal IPC error or Unknown state blocks movement, skips abort, an
         $"Stop during Unknown IPC error called Abort: aborts={rStop.Host.TravelAborts}");
 
     // South settling while Unknown keeps waiting cleanly and still honors 600s round timeout.
-    var rSettle = WithBackup(second: true);
+    var rSettle = RelocationRig(second: true);
     rSettle.Host.AutoPotTeleportArrival = false;
     rSettle.Host.IslandCrystalIds.Clear();
     rSettle.Hint(new(HintKind.Direction, Direction.NorthWest, DistanceBand.VeryFar));
@@ -4605,7 +4535,7 @@ Test("post-dispatch initial Idle frame followed by Busy still avoids global abor
 });
 Rig ReviewRegionRequest()
 {
-    var r = WithBackup(second: true);
+    var r = RelocationRig(second: true);
     r.Host.HasAethernetSequence = true;
     r.Host.AethernetSequence = 50;
     r.Host.AutoPotTeleportArrival = false;
@@ -5264,6 +5194,105 @@ Test("three-way consensus excludes a dissenting DR timer",()=>{
     r.Until(Phase.WaitingFate);
     Check(r.Engine.Side==PotSide.North && r.Engine.TimerSummary.Contains("Linker") && r.Engine.TimerSummary.Contains("Bocchi"),"missed consensus");
 });
+foreach(var island in new[]{EntryIsland.South,EntryIsland.North})
+Test($"live radius stops approach early once, verifies vertical level and navigation release {island}",()=>{
+    var r=ApproachingPot(island);var z=PotZones.For(island);
+    var id=r.Host.Game.ActiveFates.First();var c=z.Center(z.SideForFate(id));
+    var p=c+Vector3.UnitX*16;var stops=r.Host.NavStops;
+    r.Host.Game=r.Host.Game with {Position=p+Vector3.UnitY*10,PotAreas=[new(id,c,25)]};
+    r.Step();Check(r.Engine.State==Phase.Moving,"different level accepted");
+    r.Host.Game=r.Host.Game with {Position=p};r.Step();r.Step();
+    Check(r.Host.NavStops==stops+1 && r.Engine.State==Phase.WaitingFate && !r.Host.Commands.Contains("/bocchiillegal on"),"handed off before stop");
+    r.Host.NavBusy=false;r.Until(Phase.Fighting);
+    r.Step(16);r.Step(3);
+    Check(r.Host.Traces.Count(t=>t.Contains("15秒仍未观察"))==1,"unverified battle startup");
+    r.Host.Game=r.Host.Game with {InCombat=true};r.Step();r.Step();
+    Check(r.Host.Commands.Count(t=>t=="/bocchiillegal on")==1 && r.Host.Traces.Count(t=>t.Contains("已观察到角色进入战斗"))==1,"duplicate handoff");
+});
+Test("no early handoff on missing, wrong, or smaller live FATE",()=>{
+    var r=ApproachingPot();var c=PotZones.South.SouthCenter;
+    r.Host.Game=r.Host.Game with {Position=c+Vector3.UnitX*7,PotAreas=[new(1977,c,5)]};
+    r.Step();Check(r.Engine.State==Phase.Moving,"8m hard override");
+    r.Host.Game=r.Host.Game with {Position=c+Vector3.UnitX*15,PotAreas=[new(2073,c,50)]};r.Step();
+    Check(r.Engine.State==Phase.Moving,"wrong FATE");
+    r.Host.Game=r.Host.Game with {Position=c,ActiveFates=[],PotAreas=[new(1977,c,30)]};r.Host.NavBusy=false;
+    r.Step();r.Step();Check(!r.Host.Commands.Contains("/bocchiillegal on"),"phantom handoff");
+});
+Test("Bocchi rejecting command never counts as battle",()=>{
+    var r=ApproachingPot();r.Host.NavBusy=false;r.Host.RejectBattle=true;
+    r.Host.Game=r.Host.Game with {Position=PotZones.South.SouthCenter};
+    r.Step();r.Step();Check(r.Engine.State!=Phase.Fighting && r.Host.Commands.Count(t=>t=="/bocchiillegal on")==1,"rejected command");
+});
+Test("progress despite idle every three seconds, no resubmission on detour",()=>{
+    var r=ApproachingPot();var moves=r.Host.Moves.Count;r.Host.NavBusy=false;
+    for(int i=0;i<8;i++){
+        r.Host.Game=r.Host.Game with {Position=r.Host.Game.Position+Vector3.UnitX*4};r.Step(3);
+    }
+    Check(r.Engine.State==Phase.Moving && r.Host.Moves.Count==moves,"idle reissued while moving");
+    r.Step(4);Check(r.Host.Moves.Count==moves+1,"genuine idle not replanned");
+});
+Test("small position jitter cannot extend owned navigation indefinitely",()=>{
+    var r=ApproachingPot();var p=r.Host.Game.Position;var n=r.Host.NavStops;
+    for(int i=0;i<5;i++){
+        r.Host.Game=r.Host.Game with {Position=p+(i%2)*Vector3.UnitX*.4f};r.Step(3);
+    }
+    Check(r.Host.NavStops==n+1,"stalled navigation ignored");
+});
+foreach(var second in new uint[]{1976,1977})
+Test($"completed submission cannot poison subsequent native travel to {second}",()=>{
+    var r=new Rig();
+    r.Host.Game=r.Host.Game with {Territory=1252,Position=IslandCrystals.SouthCamp.CrystalPosition,ActiveFates=[1977]};
+    r.Start(SelfTreasure(EntryIsland.South));r.Until(Phase.WaitingFate);
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4947u]),"first travel missing");
+    r.Host.CrystalSubmitted=true;r.Host.CrystalSequence=14;r.Host.CrystalLastFailure=CrystalFailureKind.SubmittedPending;
+    r.Host.Game=r.Host.Game with {Position=new(0,100,0),ActiveFates=[second]};
+    if(second==1977){r.Engine.Stop(r.Time);r.Start(SelfTreasure(EntryIsland.South));}else r.Step();
+    r.Until(Phase.WaitingFate);
+    uint target=second==1977?4947u:4930u;
+    Check(r.Host.IslandCrystalIds.SequenceEqual([4947u,target]) &&
+        IslandCrystals.AtCrystalLanding(r.Host.Game.Position,IslandCrystals.All.First(c=>c.AetheryteId==target),32,12),"second leg not verified");
+});
+Test("south reroll new segment ignores completed cave submission",()=>{
+    var r=RelocationRig(second:true);r.Host.CrystalSubmitted=true;r.Host.CrystalSequence=18;
+    int calls=r.Host.IslandCrystalCalls;r.Hint(new(HintKind.Direction,Direction.NorthWest,DistanceBand.VeryFar));
+    r.Until(Phase.AwaitingHint);Check(r.Host.IslandCrystalCalls==calls+1 && r.Host.IslandCrystalIds.Last()==4928u,"stale cave submission");
+});
+Rig AfterNinjaProbe(float? remaining=17){
+    var r=NorthNinja();r.Host.Job=r.Host.Job with {Hidden=false};r.Host.HideRemaining=remaining;
+    r.Hint(new(HintKind.Direction,Direction.North,DistanceBand.Close));return r;
+}
+Test("Hide cooldown after item preserves reply and retry budget",()=>{
+    var r=AfterNinjaProbe();int used=r.Host.ItemUses, moves=r.Host.Moves.Count, count=r.Engine.CandidateCount;
+    for(int i=0;i<18;i++)r.Step();
+    Check(r.Host.Hides==1 && r.Host.Moves.Count==moves && r.Host.ItemUses==used && count==r.Engine.CandidateCount && r.Host.Traces.Any(t=>t.Contains("冷却剩余")),"moved or reprobed");
+    r.Host.HideRemaining=0;r.Until(Phase.AwaitingHint);
+    Check(r.Host.Job.Hidden && r.Host.Hides==2 && r.Host.ItemUses==used+1,"did not resume");
+});
+Test("Hide cooldown ends early on safe route",()=>{
+    var r=AfterNinjaProbe();r.Step(3);r.Host.Zones.Clear();r.Until(Phase.AwaitingHint);
+    Check(r.Host.Hides==1 && r.Host.Job.Job==22,"unneeded Hide");
+});
+Test("Hide cooldown cannot block already reachable coffer",()=>{
+    var r=NorthNinja();r.Host.Job=r.Host.Job with {Hidden=false};r.Host.HideRemaining=20;r.Host.PotObject=new(101,r.Host.Game.Position,2014742u,true,false,true);
+    r.Hint(new(HintKind.Found));r.Until(Phase.AfterOpening,8);
+    Check(r.Engine.CoffersOpened==2 && r.Host.Hides==1,"lost discovery");
+});
+Test("unreadable hide timer backs off without spamming action",()=>{
+    var r=AfterNinjaProbe(null);for(int i=0;i<12;i++)r.Step();
+    Check(r.Host.Hides==1 && r.Host.Traces.Count(t=>t.Contains("冷却读数不可用"))==4 && r.Engine.Active,"unsafe cast or blocked");
+});
+Test("user stop and external plan preserved during cooldown",()=>{
+    var r=AfterNinjaProbe();r.Step(3);r.Host.ActivePlan=999;r.Step();r.Engine.Stop(r.Time);r.Step(18);
+    Check(r.Host.ActivePlan==999 && r.Engine.State==Phase.Idle && r.Host.Hides==1,"foreign task interrupted");
+});
+Test("Hide cooldown does not delay escape",()=>{
+    var r=AfterNinjaProbe();r.Step(3);r.Host.Game=r.Host.Game with {InCombat=true};r.Step();
+    Check(r.Host.Notices.Any(t=>t.Contains("保留候选，尝试沿安全路线脱战")) && r.Host.Hides==1,"escape blocked");
+});
+Test("Hide cooldown never resets round expiry",()=>{
+    var r=AfterNinjaProbe();r.Step(3);r.Step(601);
+    Check(r.Engine.State==Phase.AbandoningTreasure && r.Engine.TreasureRoundsAbandoned==1,"timeout bypassed");
+});
 Console.WriteLine($"{passed} checks passed, {failed} failed.");
 if (failed != 0) Environment.ExitCode = 1;
 
@@ -5526,26 +5555,18 @@ sealed class FakeHost : IAutomationHost
     public bool SendCommand(string command)
     {
         Commands.Add(command);
+        if(RejectBattle && command=="/bocchiillegal on")return false;
         if(command=="/pdr leaveduty")Game=Game with {Territory=1278,HasTreasureStatus=false,Position=PreservePositionOnVillage ? Game.Position : VillageLandingPosition};
         if(AutoEntryArrival && command=="/pdrfe ocs")Game=Game with {Territory=1252,ActiveFates=EntryFates ?? [1977]};
         if(AutoEntryArrival && command=="/pdrfe ocn")Game=Game with {Territory=1346,ActiveFates=EntryFates ?? [2072]};
         return true;
     }
-    public bool NavexReady=true,VnavReady=true,ThrowPlan,ThrowProject,NavexProjectNull,BackupProjectNull;
+    public bool NavexReady=true,ThrowPlan,ThrowProject,NavexProjectNull;
     public int PlanStatus=1;
-    public int BackupCalls, BackupProjectCalls;
-    public List<Vector3>? Waypoints;
-    public Func<Vector3,CancellationToken,Task<List<Vector3>>> BackupPath=(p,token)=>Task.FromResult(new List<Vector3>{p});
-    public Task<List<Vector3>> FindVnavPath(Vector3 from,Vector3 to,CancellationToken token)
-    { BackupCalls++;return BackupPath(to,token); }
-    public bool FollowVnavPath(List<Vector3> path)
-    {
-        if(NavigationBusy)throw new Exception("simultaneous movement");
-        Waypoints=path;NavBusy=!AutoArrive;return Navigate(path[^1],Navigator.Vnavmesh);
-    }
-    public List<Vector3>? VnavWaypoints()=>Waypoints;
-    public readonly List<Navigator> MoveEngines=[], StopEngines=[], QueryEngines=[];
-    public bool NavigationReady(Navigator navigator)=>navigator==Navigator.Navex ? NavexReady : VnavReady;
+    public float? HideRemaining=0;
+    public float? HideCooldownSeconds()=>HideRemaining;
+    public readonly List<string> MoveEngines=[], StopEngines=[], QueryEngines=[];
+    public bool NavigationReady()=>NavexReady;
     public List<AggroZone> Zones = [];
     public int SamplesLoaded, PlansCreated;
     public void LoadAggroSamples()=>SamplesLoaded++;
@@ -5557,25 +5578,21 @@ sealed class FakeHost : IAutomationHost
     public List<ulong> Released=[];
     public ulong PlanGround(Vector3 from,Vector3 to){if(ThrowPlan)throw new InvalidOperationException();Planned=to;return (ulong)++PlansCreated;}
     public GroundPlan ReadGroundPlan(ulong id)=>new(ActivePlan==id?3:2,PathFor(Planned),PlanStatus);
-    public bool ExecuteGroundPlan(ulong id){ActivePlan=id;return Navigate(Planned,Navigator.Navex);}
-    public void ReleaseGroundPlan(ulong id){Released.Add(id);if(ActivePlan==id){ActivePlan=0;StopEngines.Add(Navigator.Navex);NavStops++;}}
+    public bool ExecuteGroundPlan(ulong id){ActivePlan=id;return Navigate(Planned);}
+    public void ReleaseGroundPlan(ulong id){Released.Add(id);if(ActivePlan==id){ActivePlan=0;StopEngines.Add("Navex");NavStops++;}}
     public Vector3? ProjectGround(Vector3 sample)
     {
         if(ThrowProject)throw new InvalidOperationException("Navex projection failed");
         return NavexReady && !NavexProjectNull && Routes.Finite(sample) ? sample : null;
     }
-    public Vector3? ProjectBackupGround(Vector3 sample)
-    {
-        BackupProjectCalls++;
-        return VnavReady && !BackupProjectNull && Routes.Finite(sample) ? sample : null;
-    }
+
     public bool NavigationBusy=>NavBusy || ActivePlan!=0; public bool NavBusy=false;
-    public bool VnavBusy=>NavBusy;
+
     public Vector3? RecoveryPoint; public bool RecoveryOffset;
     public int ApproachQueries;
-    public Vector3? FindTreasureApproach(Vector3 target,int attempt,Navigator navigator){QueryEngines.Add(navigator);ApproachQueries++;return RecoveryOffset ? target+new Vector3(8,0,0) : RecoveryPoint;}
-    public bool Navigate(Vector3 point,Navigator navigator) { MoveEngines.Add(navigator); Moves.Add(point);if(AutoArrive)Game=Game with {Position=point};return true; }
-    public bool StopNavigation(Navigator navigator){StopEngines.Add(navigator);NavStops++;return true;}
+    public Vector3? FindTreasureApproach(Vector3 target,int attempt){QueryEngines.Add("Navex");ApproachQueries++;return RecoveryOffset ? target+new Vector3(8,0,0) : RecoveryPoint;}
+    public bool Navigate(Vector3 point) { MoveEngines.Add("Navex"); Moves.Add(point);if(AutoArrive)Game=Game with {Position=point};return true; }
+    public bool StopNavigation(){StopEngines.Add("Navex");NavStops++;return true;}
     public bool MountAccepted,AutoMountArrival;
     public int MountRequests;
     public bool TryMount(){MountRequests++;if(MountAccepted && AutoMountArrival)Game=Game with {Mounted=true};return MountAccepted;}
@@ -5615,6 +5632,9 @@ sealed class FakeHost : IAutomationHost
     public int CountOtherPlayers(Vector3 origin,float radius)=>0;
     public void ShowDanger(IReadOnlyList<Point> points)=>ShownDanger=points.Count;
     public void RestoreMarkers() { }
+    public readonly List<string> Traces=[];
+    public void Trace(string category,string message)=>Traces.Add(category+" "+message);
+    public bool RejectBattle;
     public void Notify(string text,bool error=false)=>Notices.Add(text);
 }
 

@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace CrescentPotBridge.Core;
 
-public enum Navigator { Navex, Vnavmesh }
 
 // Navex 0.9.5.0 Move.To returns a plan ID immediately, before pathfinding finishes.
 // Move.Stop is global. Never stop a replacement plan, even during timeout recovery.

@@ -58,8 +58,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private ulong character;
     private Vector3 destination, openingOrigin;
     private Phase afterMovement;
-    private Navigator navigator = Navigator.Vnavmesh;
-    public bool UsesNavex => Active && options.UsesNavex;
     private string teleport = "";
     private bool ownsNavigation, ownsBocchi, ownsBossMod, ownsOccs, battleStarted, currentPointProbe, reroll, dangerTravel, actualCoffer;
     private int movementRetries, carrotAttempts, openAttempts, openedThisRound;
@@ -79,14 +77,13 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         lastTickNow = now;
         if (!snapshot.LoggedIn || !snapshot.Ready || snapshot.Dead || snapshot.InCombat || snapshot.Casting || snapshot.Zoning)
             return Reject("请在角色存活、空闲且读图结束后启动。");
-        if (runOptions.NeedsSafePlans && (!float.IsFinite(runOptions.AggroMargin) || runOptions.AggroMargin is <0 or >12 ||
+        if (runOptions.UsesDynamicTreasure && (!float.IsFinite(runOptions.AggroMargin) || runOptions.AggroMargin is <0 or >12 ||
             !float.IsFinite(runOptions.ReplanSeconds) || runOptions.ReplanSeconds is <.5f or >5 || runOptions.DangerWaitSeconds is <5 or >120))
-            return Reject("请检查北岛续罐避怪距离、重新规划及重试间隔。");
-        if (!Enum.IsDefined(runOptions.TreasureNavigation)) return Reject("请选择有效的自主寻宝导航插件。");
+            return Reject("请检查自主寻宝的避怪距离、重新规划及重试间隔。");
         var dualMode = runOptions.AfterPot == CompletionAction.SingleWorldDualIsland;
         string? ninjaWarning = null;
         var recommendGearset = false;
-        if(runOptions.UsesNavex && (dualMode || runOptions.EntryIsland==EntryIsland.North))
+        if(runOptions.UsesDynamicTreasure && (dualMode || runOptions.EntryIsland==EntryIsland.North))
         {
             var north=runOptions.North;
             if(north.RefinementSteps is <0 or >12)return Reject("北岛续罐补探步数应为0～12。");
@@ -131,7 +128,6 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         NinjaDisabledForRun = ninjaWarning != null;
         if(ninjaWarning != null)host.Notify(ninjaWarning);
         if(recommendGearset)host.Notify("恢复套装设为 0，将自动记录切忍者前的套装。建议指定常用战斗套装，方便复活后恢复。");
-        navigator = Navigator.Vnavmesh;
         treasureRoundAt=-1;TreasureRoundsAbandoned=0;forcedVisitRecovery=false;failureRetryAt=0;
         pendingIsland = null; comparisonArrival = false; dualSearch.Reset(); dynamicSearch = null;
         RecoveryCount=DeathsRecovered=ReviveRequestsIssued=0;suppressedApproachFate=0;recoveringExit=false;
@@ -191,7 +187,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
             ObservePot(now,unixNow);
         }
         else if(snapshot.Territory==Village && (pendingStart!=null || crowdIsland!=null))ResetTimingVisit();
-        if((planId!=0 || BackupActive) && (snapshot.Zoning || !snapshot.Ready || snapshot.Territory!=TargetIsland))ResetSafeRoute();
+        if((planId!=0 || ownsNavigation) && (snapshot.Zoning || !snapshot.Ready || snapshot.Territory!=TargetIsland))StopOwnNavigation();
         // Territory can be zero or already the destination before loading finishes.
         // Wait for an actual loaded region before treating an unplanned exit as final.
         if(snapshot.Zoning && snapshot.Territory!=TargetIsland ||
@@ -240,7 +236,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (suppressedApproachFate!=0 && !snapshot.ActiveFates.Contains(suppressedApproachFate)) suppressedApproachFate=0;
         if (snapshot.Ready && !snapshot.Zoning && !battleStarted && IsApproachState && CheckMissedApproach(now)) return;
         // A stalled reroll or north combat escape must still honour the user's round deadline before a phase timeout.
-        var northEscapeScope = options.UsesNavex && currentIsland==EntryIsland.North && escaping && snapshot.HasTreasureStatus;
+        var northEscapeScope = options.UsesDynamicTreasure && currentIsland==EntryIsland.North && escaping && snapshot.HasTreasureStatus;
         if((NorthRun || northEscapeScope) && snapshot.Ready && !snapshot.Zoning && CheckTreasureRoundTimeout(now))return;
         if (!northEscapeScope && !WaitingForGearRestore && now - stateAt > StateTimeout())
         {
@@ -540,14 +536,13 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private void TravelToPot(PotSide side, double now)
     {
         StopBattle(); StopOwnNavigation(); CancelOwnedTravel();
-        navigator = Navigator.Vnavmesh;
         treasureRoundAt=-1; Side = side; battleStarted = false; noFateAt = -1;
         approachFate = game.ActiveFates.FirstOrDefault(id => id == Zone.FateId(side)); approachMissingAt = -1;
         route = null; routeIndex = 0;
-        if (Vector3.Distance(game.Position, Zone.Center(side)) <= 8)
+        if (WithinPotArea(side))
         { Change(Phase.WaitingFate, now, "已在所选罐子中心附近，直接等待实际FATE。"); return; }
         BeginTeleport(Zone.Aetheryte(side), Phase.WaitingFate, now);
-        // WaitingFate ensures actual movement to center before enabling any battle automation.
+        // WaitingFate rechecks the live target before battle handoff.
     }
     private bool CheckMissedApproach(double now)
     {
@@ -579,10 +574,10 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
         if (game.InCombat || game.Casting) return;
         var live = game.ActiveFates.FirstOrDefault(id => Zone.IsPot(id) && id != suppressedApproachFate);
         if (live != 0 && Zone.SideForFate(live) != Side) { TravelToPot(Zone.SideForFate(live), now); return; }
-        if (Vector3.Distance(game.Position, Zone.Center(Side)) > 8)
+        if (!WithinPotArea(Side))
         {
             if (!SafeReadTravelState().IsIdle) return;
-            BeginMove(Zone.Center(Side), Phase.WaitingFate, now, $"前往{Routes.SideName(Side)}中心。"); return;
+            BeginMove(PotGoal(Side), Phase.WaitingFate, now, $"前往{Routes.SideName(Side)}中心。"); return;
         }
         if (game.Mounted) { if (now >= nextAction) { host.Dismount(); nextAction = now + 2; } return; }
         if (live == 0) return;
@@ -605,22 +600,32 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
             if (!host.SendCommand("/bmrai on")) { Fault(now, "启动BMR AI失败。"); return; }
         }
         ownsBocchi = true;
-        if (!host.SendCommand("/bocchiillegal on")) { Fault(now, "启动Bocchi罐子战斗失败。"); return; }
+        if (!host.SendCommand("/bocchiillegal on")) { Fault(now, "Bocchi 未接受启动指令，请检查其运行条件。"); return; }
         battleStarted = true; noFateAt = -1;
+        combatSeen=handoffWarned=false;
+        host.Trace("HANDOFF",$"目标FATE={Zone.FateId(Side)}，位置={game.Position}，到中心={Vector3.Distance(game.Position,PotGoal(Side)):F1}米，已派发Bocchi，等待实际参战。");
         nextAction = now;
         Change(Phase.Fighting, now, options.Controller == TreasureController.Bocchi ?
-            "已交给Bocchi：连续完成战斗、宝箱和触发后的续罐；FATE结束时保持Bocchi运行。" :
-            "交给Bocchi和现有战斗插件；监听实际FATE结束。");
+            "已派发 Bocchi，等待实际参战。FATE 结束后保持运行以寻宝。" :
+            "已派发 Bocchi 战斗指令，等待实际参战及 FATE 结算。");
     }
+    private bool combatSeen,handoffWarned;
     private void TickFighting(double now)
     {
+        if(!combatSeen && !handoffWarned && now-stateAt>=15 && !game.InCombat && game.ActiveFates.Contains(Zone.FateId(Side)))
+        {
+            handoffWarned=true;
+            host.Trace("HANDOFF","派发后15秒仍未观察到角色进入战斗，请检查 Bocchi 的运行条件。不会重复启动。");
+        }
+        if(!combatSeen && game.InCombat && game.ActiveFates.Contains(Zone.FateId(Side)))
+        {combatSeen=true;host.Trace("HANDOFF","目标FATE仍在场，已观察到角色进入战斗。");}
         if (game.ActiveFates.Contains(Zone.FateId(Side)))
         {
             noFateAt = -1;
             return;
         }
         if (!battleStarted) { Fault(now, "战斗状态异常。"); return; }
-        if (noFateAt < 0) { noFateAt = now;treasureRoundAt=now; }
+        if (noFateAt < 0) { noFateAt = now;treasureRoundAt=now; if(!combatSeen)host.Trace("HANDOFF","FATE已消失，未观察到参战，检查Bocchi自动运行及战后奖励。"); }
         if (now - noFateAt < 3 || game.InCombat || game.Casting) return;
         if (options.Controller == TreasureController.Bocchi)
         {
@@ -634,7 +639,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private void TickBocchiTreasure(double now)
     {
         var result = host.ReadBocchiObservation();
-        BocchiDetail = result.Detail + (result.UnreachablePads > 0 ? $"；Bocchi/vnav已报告{result.UnreachablePads}次候选点不可达：{result.LastUnreachable}" : "");
+        BocchiDetail = result.Detail + (result.UnreachablePads > 0 ? $"；Bocchi已报告{result.UnreachablePads}次候选点不可达：{result.LastUnreachable}" : "");
         if (result.Error.Length > 0) { Fault(now, result.Error); return; }
         if (result.Finished && !result.Success)
         { Fault(now, "Bocchi寻宝未正常完成：" + result.Detail + "。已停止并留在岛内供检查。"); return; }
@@ -777,25 +782,26 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     private void BeginMove(Vector3 point, Phase after, double now, string detail)
     {
         if (!Routes.Finite(point)) { Fault(now, "无效导航坐标。"); return; }
-        navigator = Dynamic && after == Phase.Opening ? options.TreasureNavigation : Navigator.Vnavmesh;
         destination = point; afterMovement = after;
         movementStarted = now; movementRetryAt = now; movementRetries = 0;ResetMountWait();
+        movementVia=null;wasMoving=false;movementProgress.Reset(game.Position,now);
         Change(Phase.Moving, now, detail);
-        if (after==Phase.Opening && PlannedTreasure) return;
+        if (after==Phase.Opening && Dynamic) return;
         StartMovement(now);
     }
     private void StartMovement(double now)
     {
-        if (host.NavigationBusy || !SafeReadTravelState().IsIdle || !host.NavigationReady(navigator)) { movementRetryAt = now + 1; return; }
+        if (host.NavigationBusy || !SafeReadTravelState().IsIdle || !host.NavigationReady()) { movementRetryAt = now + 1; return; }
         if (game.InCombat || game.Casting) return;
         if (!PrepareMovementMount(now,Vector3.Distance(game.Position,destination))) { movementRetryAt=now+.2;return; }
-        ownsNavigation = host.Navigate(destination,navigator);
-        if (!ownsNavigation) { Fault(now, $"{navigator}寻路请求失败。"); return; }
+        ownsNavigation = host.Navigate(movementVia ?? destination);
         movementRetries++; movementRetryAt = now + 3;
+        movementProgress.Reset(game.Position,now);
+        host.Trace("NAVEX",$"移动目标={destination}，中转={movementVia}，受理={ownsNavigation}，尝试={movementRetries}/3");
     }
     private void TickMovement(double now)
     {
-        if (afterMovement==Phase.Opening && PlannedTreasure)
+        if (afterMovement==Phase.Opening && Dynamic)
         {
             if(!DynamicReady(now,false,true))return;
             if(Vector3.Distance(game.Position,destination)<=3.5f && ClearAt(game.Position,now))
@@ -811,17 +817,55 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
             if (live != 0 && Zone.SideForFate(live) != Side && !game.InCombat && !game.Casting)
             { TravelToPot(Zone.SideForFate(live), now); return; }
         }
-        if (game.InCombat || game.Casting) return;
+        if (game.InCombat || game.Casting)
+        {
+            if(game.InCombat && afterMovement==Phase.WaitingFate && game.ActiveFates.Contains(Zone.FateId(Side)) &&
+               WithinPotArea(Side))StopOwnNavigation();
+            return;
+        }
         var distance = Vector3.Distance(game.Position, destination);
-        if (distance <= 3.5f)
+        var toFate=afterMovement==Phase.WaitingFate;
+        var liveTarget=toFate && game.ActiveFates.Contains(Zone.FateId(Side)) && Zone.FateId(Side)!=suppressedApproachFate;
+        if (liveTarget ? WithinPotArea(Side) : distance<=3.5f)
         {
             StopOwnNavigation(); nextAction = now + .5;
             Change(afterMovement, now, $"已实际到位，距目标{distance:F1}米。");
             return;
         }
         if (now - movementStarted > options.NavigationSeconds) { Fault(now, "导航累计超时，未跳过未抵达的点。"); return; }
-        if (now < movementRetryAt || host.NavigationBusy) return;
-        if (movementRetries >= 3) { Fault(now, "导航停止但位置未到，3次请求后停止。"); return; }
+        if(toFate && !liveTarget && game.HasTreasureStatus)return;
+        if(liveTarget && Vector3.Distance(destination,PotGoal(Side))>1)
+        {
+            StopOwnNavigation();destination=PotGoal(Side); movementVia=null;
+            movementRetries=0;movementRetryAt=now+.5;wasMoving=false;
+            movementProgress.Reset(game.Position,now);
+            return;
+        }
+        if(movementProgress.Observe(game.Position,now))wasMoving=true;
+        if(movementVia is {} via && Vector3.Distance(game.Position,via)<2)
+        {
+            StopOwnNavigation();movementVia=null;movementRetryAt=now+.5;
+            movementProgress.Reset(game.Position,now);wasMoving=false;
+            // Complete the original leg even after the final bounded intermediate.
+            StartMovement(now);return;
+        }
+        if(now<movementRetryAt || !SafeReadTravelState().IsIdle)return;
+        var idleFor=now-movementProgress.LastProgress;
+        if(host.NavigationBusy)
+        {
+            if(!ownsNavigation || idleFor<12)return;
+            host.Trace("NAVEX",$"导航忙碌但无进展，剩余={distance:F1}米，位移={movementProgress.Displacement:F1}米，停滞={idleFor:F1}秒。");
+            StopOwnNavigation();
+            movementRetryAt=now+1;
+            return;
+        }
+        if(wasMoving && idleFor<3)return;
+        if(movementRetries>0 && host.NavigationReady())
+        {
+            host.Trace("NAVEX",$"导航空闲且未到达，剩余={distance:F1}米，位移={movementProgress.Displacement:F1}米，无进展={idleFor:F1}秒，已派发={movementRetries}次。");
+            if(movementRetries>=3){Fault(now,"导航无有效进展，已达重试上限。");return;}
+            movementVia=movementRetries==1 && distance>12 ? SideStep(destination,movementRetries) : null;
+        }
         StartMovement(now);
     }
     private void FinishRound(double now, string reason, bool forceExit = false)
@@ -1041,7 +1085,7 @@ public sealed partial class AutomationEngine(IAutomationHost host,PotClock? potC
     {
         ResetSafeRoute();
         if (!ownsNavigation) return;
-        ownsNavigation = false; host.StopNavigation(navigator);
+        ownsNavigation = false; host.StopNavigation();
     }
     private void StopBattle()
     {

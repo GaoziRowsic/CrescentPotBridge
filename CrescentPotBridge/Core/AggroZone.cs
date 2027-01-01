@@ -5,9 +5,6 @@ namespace CrescentPotBridge.Core;
 
 public interface ISafeNavigation
 {
-    Task<List<Vector3>>? FindVnavPath(Vector3 from,Vector3 to,CancellationToken token);
-    bool FollowVnavPath(List<Vector3> path);
-    List<Vector3>? VnavWaypoints();
     void LoadAggroSamples();
     IReadOnlyList<AggroZone>? ScanAggro(float margin);
     long PlanEpoch { get; }
@@ -17,7 +14,6 @@ public interface ISafeNavigation
     bool ExecuteGroundPlan(ulong id);
     void ReleaseGroundPlan(ulong id);
     Vector3? ProjectGround(Vector3 sample);
-    Vector3? ProjectBackupGround(Vector3 sample) => null;
 }
 
 public readonly record struct GroundPlan(int State, IReadOnlyList<Vector3>? Path, int PathStatus=1);

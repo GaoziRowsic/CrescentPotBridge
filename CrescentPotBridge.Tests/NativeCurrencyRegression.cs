@@ -571,7 +571,7 @@ static class NativeCurrencyRegression
             partialRig.Host.Catalog=[g1,g2];
             partialRig.Host.Bag=new(true,new Dictionary<CurrencyWallet,int>{{CurrencyWallet.NorthSilver,5000},{CurrencyWallet.NorthGold,5000}},[],5);
             partialRig.Start(new RunOptions{EntryIsland=EntryIsland.North,Controller=TreasureController.Dynamic,Selection=SelectionMode.Linker,
-                TreasureNavigation=Navigator.Vnavmesh,Purchases=settings});
+                Purchases=settings});
             while(partialRig.Engine.PurchasesCompleted==0)partialRig.Step();
             // Fail the second item's shop preparation
             partialRig.Host.ShopForeignDialog=true;

@@ -99,8 +99,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         var cycle = config.AfterPot == CompletionAction.SingleWorldDualIsland
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
-        var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.10已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 Navex。" : "";
+        Notify($"罐子助手1.0.0.11已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -183,8 +183,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
     {
         var player = Objects.LocalPlayer;
         var running=Fates.Where(f=>PotZones.IsAnyPot(f.FateId) && f.State==FateState.Running)
-            .Select(f=>new PotStart(f.FateId,f.StartTimeEpoch)).ToArray();
-        var fates=running.Select(f=>f.FateId).Distinct().ToArray();
+            .Select(f=>new { Start=new PotStart(f.FateId,f.StartTimeEpoch), Area=new PotArea(f.FateId,f.Position,f.Radius) }).ToArray();
+        var fates=running.Select(f=>f.Start.FateId).Distinct().ToArray();
         return new(Client.IsLoggedIn, player != null && Player.IsLoaded, Client.TerritoryType, Player.ContentId,
             player is { CurrentHp: 0 }, Conditions[ConditionFlag.InCombat], player?.IsCasting ?? false,
             Conditions[ConditionFlag.BetweenAreas] || Conditions[ConditionFlag.BetweenAreas51], Conditions[ConditionFlag.Mounted],
@@ -192,7 +192,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             Conditions[ConditionFlag.BoundByDuty] || Conditions[ConditionFlag.BoundByDuty56] || Conditions[ConditionFlag.BoundByDuty95],
             Client.TerritoryType == AutomationEngine.City && player != null && Objects.Any(o => o != null && o.IsValid() &&
                 o.ObjectKind == ObjectKind.Aetheryte && Vector3.Distance(o.Position,player.Position) <= 30),
-            ReadDrIslandId(),running.Length==1?running[0]:null);
+            ReadDrIslandId(),running.Length==1?running[0].Start:null,running.Select(f=>f.Area).ToArray());
     }
     private uint ReadDrIslandId()
     {
@@ -288,7 +288,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         { error = "南北岛轮换请选择自动计时 + 实际FATE。"; return false; }
         if ((options.EntryIsland == EntryIsland.North || options.AfterPot == CompletionAction.SingleWorldDualIsland) && options.Controller == TreasureController.Assistant)
         { error = "北岛及南北岛轮换请选择Bocchi或助手自主寻宝。"; return false; }
-        var required = new List<string> { "/vnav", "/pdr" };
+        var required = new List<string> { "/pdr" };
         if (entry) required.Add("/pdrfe");
         required.Add("/bocchiillegal");
         if (options.UseBossMod) required.Add("/bmrai");
@@ -298,20 +298,13 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             if (!Commands.Commands.ContainsKey(command)) { error = "缺少命令" + command + "，请启用对应插件。"; return false; }
         try
         {
-            if (options.UsesNavex)
+            if (!NavexAvailable() || options.Controller == TreasureController.Dynamic && !HasSafePlans())
             {
-                if (!NavexAvailable())
-                {
-                    error = "Navex 地面导航接口未就绪。请启用 Navex 0.9.5.0 或兼容版本，或把自主寻宝导航切换到 vnavmesh。";
-                    return false;
-                }
-                if ((options.NavigationFallback || options.EntryIsland==EntryIsland.North || options.AfterPot==CompletionAction.SingleWorldDualIsland) && !HasSafePlans())
-                { error="双导航或北岛续罐需要 Navex 的路线规划、读取、执行及释放接口。请检查 Navex 版本。";return false; }
-                _ = navex.Ready; // Mesh loading is normal outside the target island.
-                _ = navex.Busy;
+                error = "所有助手移动需要 Navex 地面导航，自主寻宝还需要路线规划、读取、执行及释放接口。请检查 Navex 版本及加载状态。";
+                return false;
             }
-            _ = NavigationReady(Navigator.Vnavmesh);
-            _ = NavigationBusy;
+            _ = navex.Ready; // Ground mesh may load after entering the island.
+            _ = navex.Busy;
             if (!CheckBocchiConfig(options.Controller, options.EntryIsland, out error)) return false;
             if (options.AfterPot == CompletionAction.SingleWorldDualIsland)
             {
@@ -352,8 +345,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             WriteLog("DEPS", $"前置检查(entry={entry}, dual={options.AfterPot == CompletionAction.SingleWorldDualIsland})：{drWarning}");
             Log.Warning("{DrDependencyWarning}", drWarning);
         }
-        var navigation = options.Controller == TreasureController.Dynamic ? $"自主寻宝使用 {options.TreasureNavigation}。" : "";
-        error = islandName + "前置检查通过。vnavmesh 前往罐子任务，实际FATE出现后交接Bocchi。" + "岛内使用游戏原生魔路。" + navigation +
+        var navigation = options.Controller == TreasureController.Dynamic ? $"自主寻宝使用 Navex。" : "";
+        error = islandName + "前置检查通过。Navex 前往罐子任务，实际FATE出现后交接Bocchi。" + "岛内使用游戏原生魔路。" + navigation +
                 (drWarning.Length > 0 ? " 提示：" + drWarning : "");
         if(entry)
         {
@@ -659,47 +652,38 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
         () => Pi.GetIpcSubscriber<object>("Navex.Move.Stop").InvokeAction(),
         (sample,extents) => Pi.GetIpcSubscriber<Vector3,Vector3,Vector3?>("Navex.Query.Ground.NearestPoint").InvokeFunc(sample,extents));
 
-    public bool NavigationReady(Navigator navigator) => navigator == Navigator.Navex ? navex.Ready :
-        Pi.GetIpcSubscriber<bool>("vnavmesh.Nav.IsReady").InvokeFunc();
-    public bool VnavBusy => Pi.GetIpcSubscriber<bool>("vnavmesh.Path.IsRunning").InvokeFunc() ||
-        Pi.GetIpcSubscriber<bool>("vnavmesh.SimpleMove.PathfindInProgress").InvokeFunc();
-    public bool NavigationBusy => VnavBusy || engine.UsesNavex && navex.Busy;
-    public bool Navigate(Vector3 point, Navigator navigator)
+    public void Trace(string category, string message) => WriteLog(category, message);
+    public bool NavigationReady() { try { return navex.Ready; } catch { return false; } }
+    public bool NavigationBusy { get { try { return navex.Busy; } catch { return true; } } }
+    public bool Navigate(Vector3 point)
     {
-        if (navigator == Navigator.Vnavmesh)
-            return SendCommand(string.Create(CultureInfo.InvariantCulture, $"/vnav moveto {point.X:F3} {point.Y:F3} {point.Z:F3}"));
-        if (VnavBusy) return false;
-        var plan = navex.Start(point);
+        ulong plan;
+        try { plan=navex.Start(point); }
+        catch(Exception ex) { WriteLog("NAVEX","移动接口不可用 "+ex.GetType().Name);return false; }
         WriteLog("NAVEX",$"Move.To ground target={point} plan={plan}");
         return plan != 0;
     }
-    public Vector3? FindTreasureApproach(Vector3 target,int attempt,Navigator navigator)
+    public Vector3? FindTreasureApproach(Vector3 target,int attempt)
     {
         var angle=(attempt%8)*MathF.PI/4;
         var radius=8f*(1+attempt/8);
         var sample=target+new Vector3(MathF.Cos(angle)*radius,0,MathF.Sin(angle)*radius);
         try
         {
-            var point=navigator == Navigator.Navex ? navex.Nearest(sample) :
-                Pi.GetIpcSubscriber<Vector3,float,float,Vector3?>("vnavmesh.Query.Mesh.NearestPoint").InvokeFunc(sample,3f,4f);
-            WriteLog("APPROACH",$"{navigator} target={target}; attempt={attempt}; sample={sample}; mesh={point}");return point;
+            var point=navex.Nearest(sample);
+            WriteLog("APPROACH",$"Navex target={target}; attempt={attempt}; sample={sample}; mesh={point}");return point;
         }
         catch(Exception ex){WriteLog("APPROACH","网格查询不可用，保留寻宝并退避重试："+ex.Message);return null;}
     }
-    public bool StopNavigation(Navigator navigator)
+    public bool StopNavigation()
     {
         try
         {
-            if (navigator == Navigator.Navex)
-            {
-                if (!navex.StopOwned()) return false;
-                WriteLog("NAVEX","已对助手当前计划调用 Move.Stop。");
-                return true;
-            }
-            if (!SendCommand("/vnav stop")) Pi.GetIpcSubscriber<object>("vnavmesh.Path.Stop").InvokeAction();
+            if (!navex.StopOwned()) return false;
+            WriteLog("NAVEX","已对助手当前计划调用 Move.Stop。");
             return true;
         }
-        catch(Exception ex){WriteLog("ERROR",$"停止 {navigator} 导航失败："+ex.Message);return false;}
+        catch(Exception ex){WriteLog("ERROR","停止 Navex 导航失败："+ex.Message);return false;}
     }
     public unsafe bool TryMount()
     {

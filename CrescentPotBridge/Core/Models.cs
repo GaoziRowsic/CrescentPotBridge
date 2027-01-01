@@ -36,7 +36,7 @@ public sealed record LinkerSnapshot(bool Available, string InstanceKey, TimerObs
 public sealed record PotPrediction(PotSide Side, bool Alive, long? ExpectedSpawn, string Source);
 public sealed record GameSnapshot(bool LoggedIn, bool Ready, uint Territory, ulong CharacterId, bool Dead, bool InCombat,
     bool Casting, bool Zoning, bool Mounted, Vector3 Position, bool HasTreasureStatus, uint[] ActiveFates,
-    bool InDuty = false, bool NearCityAetheryte = false, uint ZoneServerId = 0, PotStart? NativeStart = null);
+    bool InDuty = false, bool NearCityAetheryte = false, uint ZoneServerId = 0, PotStart? NativeStart = null, PotArea[]? PotAreas = null);
 public sealed record RunOptions(int MaxRounds = 0, DangerPolicy Danger = DangerPolicy.Manual,
     SelectionMode Selection = SelectionMode.Linker, bool UseBossMod = true,
     bool UseOccs = false, bool DisableAeTargetSelector = false, bool UseMount = true,
@@ -44,13 +44,13 @@ public sealed record RunOptions(int MaxRounds = 0, DangerPolicy Danger = DangerP
     double PrepositionSeconds = 300, double ReentrySeconds = 15, EntryIsland EntryIsland = EntryIsland.South,
     TreasureController Controller = TreasureController.Bocchi, CompletionAction AfterPot = CompletionAction.SingleWorldCycle,
     double LongWaitSeconds = 600, int ReentryRetries = 2, int ComparisonRetries = 2, bool AutoRecoverNoTreasure = false, bool AutoRevive = false,
-    double TreasureRoundSeconds = 0, Navigator TreasureNavigation = Navigator.Navex,
+    double TreasureRoundSeconds = 0,
     bool AvoidNorthReroll = true, float AggroMargin = 4, float ReplanSeconds = 1.5f, int DangerWaitSeconds = 30,
-    NorthOptions? Northern = null, bool SouthReturnToCamp = true, bool NavigationFallback = true, CurrencyPurchaseSettings? Purchases = null)
+    NorthOptions? Northern = null, bool SouthReturnToCamp = true, CurrencyPurchaseSettings? Purchases = null)
 {
     public NorthOptions North => Northern ?? NorthOptions.Default;
-    public bool NeedsSafePlans => UsesNavex && AvoidNorthReroll && (EntryIsland == EntryIsland.North || AfterPot == CompletionAction.SingleWorldDualIsland);
-    public bool UsesNavex => Controller == TreasureController.Dynamic && TreasureNavigation == Navigator.Navex;
+    public bool NeedsSafePlans => UsesDynamicTreasure && AvoidNorthReroll && (EntryIsland == EntryIsland.North || AfterPot == CompletionAction.SingleWorldDualIsland);
+    public bool UsesDynamicTreasure => Controller == TreasureController.Dynamic;
 }
 
 public sealed class Point
@@ -134,12 +134,11 @@ public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurc
     bool TryReturnAfterDeath(out string reason);
     void CancelTravel();
     bool SendCommand(string command);
-    bool NavigationReady(Navigator navigator);
+    bool NavigationReady();
     bool NavigationBusy { get; }
-    bool VnavBusy { get; }
-    bool Navigate(Vector3 point, Navigator navigator);
-    Vector3? FindTreasureApproach(Vector3 target,int attempt, Navigator navigator);
-    bool StopNavigation(Navigator navigator);
+    bool Navigate(Vector3 point);
+    Vector3? FindTreasureApproach(Vector3 target,int attempt);
+    bool StopNavigation();
     bool TryMount();
     void Dismount();
     // True means the native request was invoked, not that the item succeeded.
@@ -157,6 +156,7 @@ public interface IAutomationHost : ISafeNavigation, INorthActions, ICurrencyPurc
     LinkerSnapshot ReadLinker();
     DrTimerSample ReadDrTimer(IslandIdentity island,long unix)=>DrTimerSample.Missing("未提供 DR 计时");
     void LogTimer(string message) { }
+    void Trace(string category, string message) { }
     CrowdSample ReadCrowd(IslandIdentity island,long unix)=>CrowdSample.Missing;
     CrystalProbe ProbeIslandCrystal(uint territory, Vector3 position) => CrystalProbe.Missing;
     CrystalAttemptState ReadIslandCrystalState() => new(false, false, CrystalFailureKind.None, ReadIslandCrystalDiagnostic());

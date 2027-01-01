@@ -39,11 +39,10 @@ public sealed partial class AutomationEngine
     {
         if(now<residualNavigationStopAt || !host.NavigationBusy || !host.CheckCombatOwnership(out _))return;
         // An unrelated Navex plan can also make NavigationBusy true; StopNavigation(Navex) only stops our own plan.
-        if(navigator==Navigator.Vnavmesh && !host.VnavBusy)return;
         residualNavigationStopAt=now+5;
         ownsNavigation=false;
-        if (host.StopNavigation(navigator))
-            host.Notify($"已请求{navigator}清理本轮残留导航，等待实际停止后继续。");
+        if (host.StopNavigation())
+            host.Notify($"已请求Navex清理本轮残留导航，等待实际停止后继续。");
     }
     private Phase phaseBeforeDeath;
     private double deathAt,reviveNextAttempt;
@@ -153,6 +152,7 @@ public sealed partial class AutomationEngine
     }
     private void BeginReviving(double now)
     {
+        EndHidePause(now);cooldownReadFailures=0;
         escaping=false;hidden=false;breadcrumbs.Clear();scanAt=0;
         ResetGearRetry(afterDeath:true);
         phaseBeforeDeath=State;deathAt=now;reviveNextAttempt=now+5;currentDeathRequests=0;

@@ -53,20 +53,6 @@ public sealed partial class Plugin
         Pi.GetIpcSubscriber<ulong,bool>("Navex.Move.Execute").HasFunction &&
         Pi.GetIpcSubscriber<ulong,object>("Navex.Plan.Release").HasAction;
 
-    public Task<List<Vector3>>? FindVnavPath(Vector3 from,Vector3 to,CancellationToken token)
-    {
-        if(!Pi.GetIpcSubscriber<List<Vector3>>("vnavmesh.Path.ListWaypoints").HasFunction ||
-           !Pi.GetIpcSubscriber<List<Vector3>,bool,object>("vnavmesh.Path.MoveTo").HasAction)return null;
-        var find=Pi.GetIpcSubscriber<Vector3,Vector3,bool,CancellationToken,Task<List<Vector3>>>("vnavmesh.Nav.PathfindCancelable");
-        return find.HasFunction?find.InvokeFunc(from,to,false,token):null;
-    }
-    public bool FollowVnavPath(List<Vector3> path)
-    {
-        if(NavigationBusy)return false;
-        Pi.GetIpcSubscriber<List<Vector3>,bool,object>("vnavmesh.Path.MoveTo").InvokeAction(path,false);
-        return true;
-    }
-    public List<Vector3>? VnavWaypoints()=>Pi.GetIpcSubscriber<List<Vector3>>("vnavmesh.Path.ListWaypoints").InvokeFunc()?.ToList();
     public long PlanEpoch=>Pi.GetIpcSubscriber<long>("Navex.Nav.SessionEpoch").InvokeFunc();
     public ulong ActivePlan=>Pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").InvokeFunc();
     public ulong PlanGround(Vector3 from,Vector3 to) =>
@@ -109,21 +95,16 @@ public sealed partial class Plugin
             }
         }
     }
-    public void ReleaseGroundPlan(ulong id)=>Pi.GetIpcSubscriber<ulong,object>("Navex.Plan.Release").InvokeAction(id);
+    public void ReleaseGroundPlan(ulong id)
+    {
+        // ReleaseLeg already compared the session epoch. Never stop a replacement.
+        if(id==0)return;
+        if(ActivePlan==id)Pi.GetIpcSubscriber<object>("Navex.Move.Stop").InvokeAction();
+        Pi.GetIpcSubscriber<ulong,object>("Navex.Plan.Release").InvokeAction(id);
+    }
     public Vector3? ProjectGround(Vector3 sample)
     {
         try { return navex.Nearest(sample); }
         catch(Exception ex) { WriteLog("AVOID","Navex 地面投影异常："+ex.GetType().Name); return null; }
-    }
-    public Vector3? ProjectBackupGround(Vector3 sample)
-    {
-        if(!Routes.Finite(sample))return null;
-        try
-        {
-            if(!NavigationReady(Navigator.Vnavmesh))return null;
-            var query=Pi.GetIpcSubscriber<Vector3,float,float,Vector3?>("vnavmesh.Query.Mesh.NearestPoint");
-            return query.HasFunction ? query.InvokeFunc(sample,3f,4f) : null;
-        }
-        catch(Exception ex) { WriteLog("AVOID","vnavmesh 备用地面投影异常："+ex.GetType().Name); return null; }
     }
 }

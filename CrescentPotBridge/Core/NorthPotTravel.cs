@@ -98,7 +98,11 @@ public sealed partial class AutomationEngine
             diagnostic = $"尚未进入魔路允许交互距离（{probe.Detail}）";
             return false;
         }
-        return host.TryIslandCrystal(target.AetheryteId, out diagnostic);
+        crystalRequestSeq = host.ReadIslandCrystalState().Sequence;
+        crystalRequestTarget = name;
+        var sent = host.TryIslandCrystal(target.AetheryteId, out diagnostic);
+        host.Trace("CRYSTAL-REQ", $"目标={name}({target.AetheryteId})，起始序号={crystalRequestSeq}，受理={sent}，{diagnostic}");
+        return sent;
     }
 
     private void ResetNorthPotTravel(double now)
@@ -110,6 +114,7 @@ public sealed partial class AutomationEngine
         potCrystalDeadline = 0;
         potNeedReapproach = false;
         potLastHandledCrystalSeq = host.ReadIslandCrystalState().Sequence;
+        crystalRequestTarget = null;
         potApproachCrystal = null;
         northPotProgress = game.Position;
     }
@@ -123,6 +128,7 @@ public sealed partial class AutomationEngine
         routeTpCrystalDeadline = 0;
         routeTpNeedReapproach = false;
         routeTpLastHandledCrystalSeq = host.ReadIslandCrystalState().Sequence;
+        crystalRequestTarget = null;
         routeTpApproachCrystal = null;
         routeTpProgress = game.Position;
     }
@@ -175,7 +181,7 @@ public sealed partial class AutomationEngine
             return;
         }
         if (IslandCrystals.AtLanding(game.Position, target, 35f) ||
-            Vector3.Distance(game.Position, Zone.Center(Side)) <= 8)
+            WithinPotArea(Side))
         {
             StopOwnNavigation();
             if (travel.IsIdle)
@@ -292,21 +298,21 @@ public sealed partial class AutomationEngine
                     { StopOwnNavigation(); northPotNext = now + 1; }
                     return;
                 }
+                if(ownsNavigation && now-northPotProgressAt<3)return;
                 if (!travel.IsIdle || now < northPotNext) return;
                 if (game.Mounted) { host.Dismount(); northPotNext = now + 2; return; }
-                if (!host.NavigationReady(Navigator.Vnavmesh)) return;
+                if (!host.NavigationReady()) return;
                 if (northPotWalks >= 3 + potCrystalReapproaches)
                 {
                     FailNorthPotTravel(now, "多次导航后仍未到主水晶允许交互范围");
                     return;
                 }
                 var approach = ComputeCrystalApproachTarget(game.Position, approachAnchor, approachProbe, potCrystalReapproaches);
-                navigator = Navigator.Vnavmesh;
                 northPotWalks++;
                 northPotNext = now + 10;
                 northPotProgressAt = now;
                 northPotProgress = game.Position;
-                ownsNavigation = host.Navigate(approach, navigator);
+                ownsNavigation = host.Navigate(approach);
                 Detail = $"{islandLabel}魔路接近 {northPotWalks}/{3 + potCrystalReapproaches}（补近{potCrystalReapproaches}/2），目标={approach}，受理={ownsNavigation}（{FormatCrystalProbeLog(approachProbe, approachAnchor)}）。";
                 host.Notify(Detail);
                 return;
@@ -315,11 +321,11 @@ public sealed partial class AutomationEngine
                 if (potCrystalDeadline <= 0) potCrystalDeadline = now + 50;
                 if (now >= potCrystalDeadline)
                 {
-                    var diagTimeout = host.ReadIslandCrystalDiagnostic();
+                    var diagTimeout = CrystalForLeg(teleport).Detail;
                     FailNorthPotTravel(now, $"水晶传送至{teleport}后仍未实际抵达" + (diagTimeout.Length > 0 ? $"（{diagTimeout}）" : ""));
                     return;
                 }
-                var potCrystalState = host.ReadIslandCrystalState();
+                var potCrystalState = CrystalForLeg(teleport);
                 if (potCrystalState.Active) return;
                 if (potTeleportAttempts > 0 && potCrystalState.Sequence != 0 && potCrystalState.Sequence != potLastHandledCrystalSeq)
                 {
@@ -370,7 +376,7 @@ public sealed partial class AutomationEngine
                 if (now - potTeleportReadySince < 2) return;
                 if (potTeleportAttempts >= 3)
                 {
-                    var diagMax = host.ReadIslandCrystalDiagnostic();
+                    var diagMax = CrystalForLeg(teleport).Detail;
                     FailNorthPotTravel(now, $"三次水晶请求后仍未抵达{teleport}" + (diagMax.Length > 0 ? $"（{diagMax}）" : ""));
                     return;
                 }
@@ -520,9 +526,10 @@ public sealed partial class AutomationEngine
                     { StopOwnNavigation(); routeTpNext = now + 1; }
                     return;
                 }
+                if(ownsNavigation && now-routeTpProgressAt<3)return;
                 if (!travel.IsIdle || now < routeTpNext) return;
                 if (game.Mounted) { host.Dismount(); routeTpNext = now + 2; return; }
-                if (!host.NavigationReady(Navigator.Vnavmesh)) return;
+                if (!host.NavigationReady()) return;
                 if (routeTpWalks >= 3 + routeTpReapproaches)
                 {
                     ClearIslandCrystalWait("路线传送前多次接近主水晶失败");
@@ -530,12 +537,11 @@ public sealed partial class AutomationEngine
                     return;
                 }
                 var approach = ComputeCrystalApproachTarget(game.Position, routeAnchor, routeApproachProbe, routeTpReapproaches);
-                navigator = Navigator.Vnavmesh;
                 routeTpWalks++;
                 routeTpNext = now + 10;
                 routeTpProgressAt = now;
                 routeTpProgress = game.Position;
-                ownsNavigation = host.Navigate(approach, navigator);
+                ownsNavigation = host.Navigate(approach);
                 host.Notify($"路线传送接近{routeAnchor.Name} {routeTpWalks}/{3 + routeTpReapproaches}（补近{routeTpReapproaches}/2），目标={approach}，受理={ownsNavigation}（{FormatCrystalProbeLog(routeApproachProbe, routeAnchor)}）。");
                 return;
 
@@ -543,12 +549,12 @@ public sealed partial class AutomationEngine
                 if (routeTpCrystalDeadline <= 0) routeTpCrystalDeadline = now + 50;
                 if (now >= routeTpCrystalDeadline)
                 {
-                    var diagTimeout = host.ReadIslandCrystalDiagnostic();
+                    var diagTimeout = CrystalForLeg(teleport).Detail;
                     ClearIslandCrystalWait($"路线水晶传送至{teleport}超时");
                     Fault(now, $"路线水晶传送至{teleport}超时未抵达" + (diagTimeout.Length > 0 ? $"（{diagTimeout}）" : "。"));
                     return;
                 }
-                var routeCrystalState = host.ReadIslandCrystalState();
+                var routeCrystalState = CrystalForLeg(teleport);
                 if (routeCrystalState.Active) return;
                 if (routeTpAttempts > 0 && routeCrystalState.Sequence != 0 && routeCrystalState.Sequence != routeTpLastHandledCrystalSeq)
                 {
@@ -593,7 +599,7 @@ public sealed partial class AutomationEngine
                 if (game.Mounted) { host.Dismount(); routeTpNext = now + 2; return; }
                 if (routeTpAttempts >= 3)
                 {
-                    var diagMax = host.ReadIslandCrystalDiagnostic();
+                    var diagMax = CrystalForLeg(teleport).Detail;
                     ClearIslandCrystalWait($"路线水晶传送至{teleport}三次请求未抵达");
                     Fault(now, $"路线水晶传送至{teleport}三次请求后仍未抵达" + (diagMax.Length > 0 ? $"（{diagMax}）" : "。"));
                     return;

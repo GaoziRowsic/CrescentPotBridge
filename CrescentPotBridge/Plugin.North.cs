@@ -64,5 +64,18 @@ public sealed partial class Plugin
         if(!FreeForAction() || Conditions[ConditionFlag.Mounted] || GearJob(number)==0)return false;
         return RaptureGearsetModule.Instance()->EquipGearset(number-1,0)>=0;
     }
+    public unsafe float? HideCooldownSeconds()
+    {
+        if (!Client.IsLoggedIn || !Player.IsLoaded || Client.TerritoryType!=AutomationEngine.NorthIsland ||
+            Player.ClassJob.RowId!=30 || Objects.LocalPlayer==null) return null;
+        var actions=ActionManager.Instance();
+        if(actions==null)return null;
+        const uint hide=2245;
+        if(!actions->IsRecastTimerActive(ActionType.Action,hide))return 0;
+        var total=actions->GetRecastTime(ActionType.Action,hide);
+        var elapsed=actions->GetRecastTimeElapsed(ActionType.Action,hide);
+        return float.IsFinite(total) && total>0 && float.IsFinite(elapsed) && elapsed>=0
+            ? Math.Max(.05f,total-elapsed) : null;
+    }
     public bool UseHide()=>ReadJob() is {Job:30,Hidden:false} && NorthAction(ActionType.Action,2245);
 }

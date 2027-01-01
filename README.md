@@ -1,12 +1,12 @@
 # 新月岛罐子助手 · CrescentPotBridge
 
-作者 **Gaozi** · v1.0.0.10 · 国服 Dalamud API 15
+作者 **Gaozi** · v1.0.0.11 · 国服 Dalamud API 15
 
 自动参与新月岛魔法罐 FATE、寻找首箱及续罐，支持固定岛循环、南北岛轮换、计时预测、自动复活和岛内钱币兑换。
 
 ## 本版更新
 
-南北岛自主寻宝可在骑乘状态使用圣灵药，北岛续罐隐遁时保持步行。详见 [v1.0.0.10 更新说明](RELEASE-NOTES-v1.0.0.10.md)。
+隔离连续水晶传送提交状态，按实际移动进度判定导航失败，支持依据游戏 FATE 边界提前交接战斗；助手自主移动统一使用 Navex，北岛续罐用药后按需等待隐遁冷却。详见 [v1.0.0.11 更新说明](RELEASE-NOTES-v1.0.0.11.md)。
 
 ## 安装
 
@@ -21,8 +21,8 @@ https://raw.githubusercontent.com/GaoziRowsic/DalamudPlugins/main/plugins.json
 ## 前置插件
 
 - 已在南岛、北岛或幻境村时可不安装 Lifestream。需要从其他地点经图莱尤拉前往幻境村时，请启用 Lifestream。岛内使用游戏原生魔路。若已启用的 Lifestream 仍在旅行或状态不可读，助手会等待，避免同时操作。
-- 请启用 Daily Routines、Bocchi 和 vnavmesh。DR 用于退岛、特殊场景探索进岛和自动确认出发。南北岛轮换还需自动显示特殊场景探索副本 ID。无需开启旧版 DR 新月岛助手。
-- 使用可选 DR 计时请开启“自动显示特殊场景探索副本 ID”和“自动通知新月岛区域事件”中的魔法罐计时。Eureka Linker 可独立提供计时。使用 Navex 导航时需要安装 Navex。
+- 请启用 Daily Routines、Bocchi 和 Navex。助手发起的地面移动、算路和地面投影统一使用 Navex，不再检查或调用 vnavmesh（战斗仍由 Bocchi 负责；Bocchi 3.6.3.0 自身会检查 vnavmesh，缺失时可能拒绝启动自动运行）。DR 用于退岛、特殊场景探索进岛和自动确认出发。南北岛轮换还需自动显示特殊场景探索副本 ID。无需开启旧版 DR 新月岛助手。
+- 使用可选 DR 计时请开启“自动显示特殊场景探索副本 ID”和“自动通知新月岛区域事件”中的魔法罐计时。Eureka Linker 可独立提供计时。
 - BMR：默认战斗联动；其他职业循环插件按自己的战斗配置使用。
 - Bocchi 需要启用 FATE、魔法罐优先；北岛需启用两个魔法罐 FATE。助手自主寻宝时关闭 Bocchi 的自动开罐后宝箱和搜索二次机会点位，Bocchi 托管寻宝时开启这两项；两种模式均关闭活动间隙自动寻宝和自动副本轮换。
 

@@ -8,6 +8,27 @@ public sealed partial class AutomationEngine
     public bool WaitingForGearRestore => restoreSet != 0 && restoreSince >= 0;
     private IReadOnlyList<AggroZone>? rawZones;
     private bool hidden,hideFailed,escaping;
+    private double hideNoticeAt, hidePauseAt=-1;
+    private int cooldownReadFailures;
+
+    private float? ReadHideCooldown()
+    {
+        try { return host.HideCooldownSeconds() is float seconds && float.IsFinite(seconds) && seconds>=0 ? seconds : null; }
+        catch { return null; }
+    }
+
+    // Local route budgets exclude waiting for Hide. The round deadline always keeps ticking.
+    private void EndHidePause(double now)
+    {
+        if(hidePauseAt<0)return;
+        var paused=now-hidePauseAt;
+        if(State==Phase.SearchingCandidates)
+        {
+            if(leg!=NorthLeg.None)legStart+=paused;
+            else dynamicMoveAt+=paused;
+        }
+        hidePauseAt=-1;
+    }
     private int restoreSet,restoreJob,hideAttempts,gearAttempts,escapeAttempt,readyRetries;
     private int restoreRequests;
     private bool waitForReviveGear, restoreWarningShown;
@@ -21,6 +42,7 @@ public sealed partial class AutomationEngine
 
     private void ResetHide()
     {
+        cooldownReadFailures=0;hideNoticeAt=0;hidePauseAt=-1;
         hidden=hideFailed=false;readyRetries=hideAttempts=gearAttempts=0;
         clearSince=-1;
         if(restoreSet==0)ResetGearRetry();
@@ -118,10 +140,11 @@ public sealed partial class AutomationEngine
 
     private bool HandleNorthSafety(double now)
     {
-        var northDynamic=options.UsesNavex && currentIsland==EntryIsland.North && game.Territory==NorthIsland && dynamicSearch!=null;
+        var northDynamic=options.UsesDynamicTreasure && currentIsland==EntryIsland.North && game.Territory==NorthIsland && dynamicSearch!=null;
         var hunting=northDynamic &&
             (State is Phase.Probe or Phase.AwaitingHint or Phase.TreasureBlocked or Phase.SearchingCandidates or Phase.Opening ||
              State==Phase.Moving && afterMovement==Phase.Opening);
+        if(hidePauseAt>=0 && (!hunting || !game.HasTreasureStatus || game.InCombat || game.Dead))EndHidePause(now);
         if(!hunting || !game.HasTreasureStatus)
         {
             if(escaping){StopOwnNavigation();escaping=false;escapeGoal=null;failedEscapeGoals.Clear();escapeDangerRejects=escapeBatchFailures=0;}
@@ -158,11 +181,17 @@ public sealed partial class AutomationEngine
             if(breadcrumbs.Count>32)breadcrumbs.RemoveAt(0);
         }
         if(WaitingForGearRestore)return RestoreGear(now);
+        // Do not wait for a new cast when the coffer can already be opened without moving.
+        if(canNinja && State==Phase.Opening && !hidden && ClearAt(game.Position,now) &&
+           host.ReadPotTreasure(openingOrigin,treasureId,dynamicOpenedObjects) is {ActualCoffer:true,Targetable:true} box &&
+           Vector3.Distance(box.Position,game.Position)<=3)
+        {EndHidePause(now);return false;}
         if(!canNinja || (State==Phase.AwaitingHint && !retryOnFoot))return false;
-        if(hideFailed)return RestoreGear(now);
+        if(hideFailed){EndHidePause(now);return RestoreGear(now);}
         var job=host.ReadJob();
         var near=rawZones!.Any(z=>!z.HideUnsafe && Math.Abs(z.Center.Y-game.Position.Y)<=8 &&
             Vector3.Distance(z.Center,game.Position)<=(hidden || restoreSet!=0?N.ClearRange:N.HideRange));
+        if(!near || job.Hidden){EndHidePause(now);cooldownReadFailures=0;}
         if(!near)
         {
             if(!hidden && restoreSet==0)return false;
@@ -179,7 +208,7 @@ public sealed partial class AutomationEngine
             return false;
         }
         StopOwnNavigation();ResetMountWait();hidden=false;scanAt=0;
-        if(now<jobNext)return true;
+        if(now<jobNext || host.NavigationBusy || !SafeReadTravelState().IsIdle)return true;
         jobNext=now+2;
         if(game.Mounted)
         {
@@ -211,8 +240,33 @@ public sealed partial class AutomationEngine
             }
             return true;
         }
-        if(restoreSet!=0 && job.Set!=N.NinjaSet || ++hideAttempts>3)return DisableHide();
-        host.UseHide();return true;
+        if(restoreSet!=0 && job.Set!=N.NinjaSet)return DisableHide();
+        var remaining=ReadHideCooldown();
+        if(remaining is null)
+        {
+            host.Trace("HIDE","冷却读数不可用，暂缓施放。");
+            if(++cooldownReadFailures>=4){EndHidePause(now);return DisableHide();}
+            return true;
+        }
+        cooldownReadFailures=0;
+        if(remaining>0)
+        {
+            if(hidePauseAt<0)hidePauseAt=now;
+            jobNext=now+Math.Clamp(remaining.Value,.15,1);
+            if(now>=hideNoticeAt)
+            {
+                hideNoticeAt=now+4;
+                TreasureDetail=$"下一段需隐遁，冷却剩余 {remaining:F1} 秒，保留候选和探测结果。";
+                host.Trace("HIDE",TreasureDetail);
+            }
+            return true;
+        }
+        EndHidePause(now);
+        if(hideAttempts>=3)return DisableHide();
+        hideAttempts++;
+        var accepted=host.UseHide();
+        host.Trace("HIDE",$"请求隐遁 {hideAttempts}/3，受理={accepted}，等待实际状态。");
+        return true;
     }
     private bool DisableHide()
     {
@@ -268,13 +322,13 @@ public sealed partial class AutomationEngine
             }
             ResetSafeRoute();escapeGoal=null;escapeDangerRejects=0;escapeAt=now+.5;planAt=now;
         }
-        var navReady=host.NavigationReady(Navigator.Navex) || DualNav && host.NavigationReady(Navigator.Vnavmesh);
+        var navReady=host.NavigationReady();
         if(now<escapeAt || host.NavigationBusy)return true;
         if(!navReady)
         {
             escapeBatchFailures++;
             escapeAt=now+Math.Min(10,2*escapeBatchFailures);
-            AvoidNotice(now,"Navex 与备用 vnavmesh 均未就绪，保留候选并退避等待导航恢复。");
+            AvoidNotice(now,"Navex 地面网格未就绪，保留候选并退避等待导航恢复。");
             return true;
         }
         var origin=game.Position;

@@ -8,13 +8,13 @@ public sealed partial class AutomationEngine
 {
     public AvoidancePreview? AvoidanceView {get; private set;}
     private bool Avoiding => options.NeedsSafePlans && currentIsland==EntryIsland.North;
-    private bool ScanningAggro => Avoiding || options.UsesNavex && currentIsland==EntryIsland.North && N.Escape && (escaping || game.InCombat);
+    private bool ScanningAggro => Avoiding || options.UsesDynamicTreasure && currentIsland==EntryIsland.North && N.Escape && (escaping || game.InCombat);
     private IReadOnlyList<AggroZone>? zones;
-    private double scanAt, inspectAt, planAt, planStarted, progressAt, avoidNoticeAt;
+    private double scanAt, inspectAt, planAt, planStarted, avoidNoticeAt;
     private ulong planId;
     private long planEpoch;
     private bool executing, bypassLeg;
-    private Vector3 legEnd, progressPosition;
+    private Vector3 legEnd;
     private int legs;
     private readonly Queue<Vector3> detours = new();
     private readonly Dictionary<Vector3,double> deferred = new();
@@ -70,26 +70,18 @@ public sealed partial class AutomationEngine
     private void ResetSafeRoute()
     {
         ReleaseLeg();
-        StopBackup();
+        routeFailures=0;
         detours.Clear(); legs=0;inspectAt=0;
     }
 
     private Vector3? ProjectSafeGround(Vector3 sample)
     {
         if (!Routes.Finite(sample)) return null;
-        if (host.NavigationReady(Navigator.Navex))
+        if (host.NavigationReady())
         {
             try
             {
                 if (host.ProjectGround(sample) is {} p && Routes.Finite(p)) return p;
-            }
-            catch { }
-        }
-        if (DualNav && host.NavigationReady(Navigator.Vnavmesh))
-        {
-            try
-            {
-                if (host.ProjectBackupGround(sample) is {} bp && Routes.Finite(bp)) return bp;
             }
             catch { }
         }
@@ -138,8 +130,8 @@ public sealed partial class AutomationEngine
         {
             ResetSafeRoute();AvoidNotice(now,"怪物列表暂不可用，等待重新检查。");return true;
         }
-        if(BackupActive)return TickBackup(now,target,opening);
-        return AdvanceNavex(now,target,opening,precise);
+        try { return AdvanceNavex(now,target,opening,precise); }
+        catch(Exception ex) { return ReplanTreasure(now,"Navex 会话不可读 "+ex.GetType().Name); }
     }
 
     private bool AdvanceNavex(double now,Vector3 target,bool opening,bool precise)
@@ -148,36 +140,37 @@ public sealed partial class AutomationEngine
         {
             if(host.PlanEpoch!=planEpoch || executing && host.ActivePlan!=planId)
             {
-                if(DualNav && executing && host.PlanEpoch==planEpoch && host.ActivePlan==0)
+                if(executing && host.PlanEpoch==planEpoch && host.ActivePlan==0)
                 {
+                    legProgress.Observe(game.Position,now);
+                    if(now-legProgress.LastProgress<3 && Vector3.Distance(game.Position,legEnd)>=1)return true;
                     int state;
                     try{state=host.ReadGroundPlan(planId).State;}
                     catch{state=0;}
-                    if(state is 8 or 9)return TryBackup(now,"Navex 行进失败");
+                    if(Vector3.Distance(game.Position,legEnd)>3)return ReplanTreasure(now,$"Navex 提前空闲，状态={state}");
                 }
                 ReleaseLeg();detours.Clear();planAt=now+options.ReplanSeconds;
                 return true;
             }
             if(executing)
             {
-                if(Vector3.Distance(game.Position,progressPosition)>1)
-                {progressPosition=game.Position;progressAt=now;}
-                if(now-progressAt>(escaping ? 5 : 12))return TryBackup(now,"Navex 移动停滞");
+                legProgress.Observe(game.Position,now);
                 if(Vector3.Distance(game.Position,legEnd)<1)
                 {ReleaseLeg();detours.Clear();return true;}
+                if(now-legProgress.LastProgress>(escaping ? 5 : 12))return ReplanTreasure(now,"Navex 移动停滞");
             }
             GroundPlan info;
             try{info=host.ReadGroundPlan(planId);}
-            catch(Exception ex) when (DualNav)
-            {return TryBackup(now,"Navex 路线读取失败 "+ex.GetType().Name);}
+            catch(Exception ex)
+            {return ReplanTreasure(now,"Navex 路线读取失败 "+ex.GetType().Name);}
             if(!executing && info.State==1 && now-planStarted<6)return true;
             var path=info.Path;
-            if(info.State!=(executing?3:2) || DualNav && info.PathStatus is not (1 or 2) || path==null || path.Count==0 ||
+            if(info.State!=(executing?3:2) || info.PathStatus is not (1 or 2) || path==null || path.Count==0 ||
                 path.Any(p=>!Routes.Finite(p) || opening && Vector3.Distance(p,openingOrigin)>13) ||
                 Vector3.Distance(path[^1],legEnd)>3)
             {
-                if(info.State is 4 or 6 or 7){ReleaseLeg();return false;}
-                return TryBackup(now,"Navex 没有完整地面路线");
+                if(info.State is 4 or 6 or 7)return ReplanTreasure(now,$"Navex 计划终止，状态={info.State}");
+                return ReplanTreasure(now,"Navex 没有完整地面路线");
             }
             var obstacle=RouteObstacle(game.Position,path,legEnd);
             if(obstacle is {} danger)
@@ -203,21 +196,22 @@ public sealed partial class AutomationEngine
             if(!executing)
             {
                 if(!SafeReadTravelState().IsIdle)return true;
-                if(host.VnavBusy || host.ActivePlan!=0 || host.PlanEpoch!=planEpoch)
+                if(host.NavigationBusy || host.ActivePlan!=0 || host.PlanEpoch!=planEpoch)
                 {ReleaseLeg();return true;}
                 bool accepted;
                 try{accepted=host.ExecuteGroundPlan(planId);}
-                catch(Exception ex) when (DualNav)
-                {return TryBackup(now,"Navex 执行异常 "+ex.GetType().Name);}
-                if(!accepted)return TryBackup(now,"Navex 未接受路线");
-                executing=true;progressAt=now;progressPosition=game.Position;
+                catch(Exception ex)
+                {return ReplanTreasure(now,"Navex 执行异常 "+ex.GetType().Name);}
+                if(!accepted)return ReplanTreasure(now,"Navex 未接受路线");
+                executing=true;legProgress.Reset(game.Position,now);
                 TreasureDetail=Avoiding?$"{(reroll?"北岛续罐避怪":"北岛首箱避怪")} · 已核对{path.Count}段路线，附近{zones!.Count}个风险区域，前往{legEnd}。":$"Navex 已确认地面路线，前往{legEnd}。";
                 detours.Clear();
             }
             if(Avoiding)AvoidanceView=new(game.Position,path,zones!);
             return true;
         }
-        if(now<planAt || host.NavigationBusy || !DualNav && !host.NavigationReady(Navigator.Navex))return true;
+        if(now<planAt || host.NavigationBusy)return true;
+        if(!host.NavigationReady()){planAt=now+1;AvoidNotice(now,"等待 Navex 地面网格就绪，保留候选。");return true;}
         if(!opening && !escaping && !hidden && leg!=NorthLeg.Local && !game.InCombat && !PrepareMovementMount(now,Vector3.Distance(game.Position,target)))return true;
         planAt=now+options.ReplanSeconds;
         if(legs>=8)return false;
@@ -227,7 +221,7 @@ public sealed partial class AutomationEngine
         {
             while(detours.TryDequeue(out var sample))
             {
-                if(ProjectSafeGround(sample) is not {} p || Vector3.Distance(sample,p)>6 ||
+                if(ProjectSafeGround(sample) is not {} p || Vector3.Distance(sample,p)>6 || Math.Abs(sample.Y-p.Y)>4 ||
                     Vector3.Distance(game.Position,p)<3 || zones!.Any(z=>z.Contains(p)))continue;
                 goal=p;break;
             }
@@ -236,10 +230,10 @@ public sealed partial class AutomationEngine
         if(goal is not {} point || opening && Vector3.Distance(point,openingOrigin)>13)
         {AvoidNotice(now,"目标周围没有安全落脚点，等待怪物移开或尝试其他候选。");return false;}
         legEnd=point;planEpoch=host.PlanEpoch;planStarted=now;legs++;
-        if(!host.NavigationReady(Navigator.Navex))return TryBackup(now,"Navex 网格未就绪");
+        legProgress.Reset(game.Position,now);
         try{planId=host.PlanGround(game.Position,point);}
-        catch(Exception ex) when (DualNav)
-        {return TryBackup(now,"Navex 规划失败 "+ex.GetType().Name);}
-        return planId!=0 || TryBackup(now,"Navex 未创建路线");
+        catch(Exception ex)
+        {return ReplanTreasure(now,"Navex 规划失败 "+ex.GetType().Name);}
+        return planId!=0 || ReplanTreasure(now,"Navex 未创建路线");
     }
 }

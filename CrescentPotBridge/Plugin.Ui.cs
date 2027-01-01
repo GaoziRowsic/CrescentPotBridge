@@ -119,7 +119,7 @@ public sealed partial class Plugin
         }
 
         const ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.10###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.11###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             return;
@@ -222,7 +222,7 @@ public sealed partial class Plugin
         ImGui.PopStyleVar();
         if (ImGui.IsItemHovered()) ImGui.SetTooltip("切换为精简悬浮窗（不中断当前挂机）");
 
-        ImGui.TextColored(ColTextMuted, "v1.0.0.10 · API 15");
+        ImGui.TextColored(ColTextMuted, "v1.0.0.11 · API 15");
         ImGui.Spacing();
 
         // Sidebar Live Status Badge
@@ -410,7 +410,7 @@ public sealed partial class Plugin
         {
             var (title, subtitle) = activeTab switch
             {
-                UiTab.Treasure => ("寻宝策略与北岛避怪", "内置 160 点位不变 · 仅自主寻宝 + Navex 启用避怪与脱战"),
+                UiTab.Treasure => ("寻宝策略与北岛避怪", "内置 160 点位不变 · 助手统一使用 Navex · 北岛自主寻宝支持避怪与脱战"),
                 UiTab.Cycle => ("多源计时监控与循环配置", "实际 FATE 优先，其次同岛实测，Bocchi、Linker 和 DR 同级"),
                 UiTab.Recovery => ("恢复守护与战斗联动", "无寻宝自动恢复、死亡返营、整轮 600 秒时限与战斗设置"),
                 UiTab.Currency => ("货币监控与自动购买", "点击下方钱币卡片切换配置 · 仅兑换当前岛且空闲时执行"),
@@ -513,19 +513,7 @@ public sealed partial class Plugin
                 changed = true;
             }
 
-            if (config.Controller == TreasureController.Dynamic)
-            {
-                ImGui.Spacing();
-                ImGui.TextColored(ColTextSoft, "自主寻宝导航");
-                ImGui.SameLine();
-                HelpMark("前往罐子 FATE 固定使用 vnavmesh；自主寻宝可选 Navex（支持双导航与北岛避怪）或仅 vnavmesh。");
-                var navIdx = (int)config.TreasureNavigation;
-                if (SegmentedControl("##OvNav", ["Navex（推荐）", "仅 vnavmesh"], ref navIdx, innerW))
-                {
-                    config.TreasureNavigation = (Navigator)navIdx;
-                    changed = true;
-                }
-            }
+            ImGui.TextColored(ColTextMuted, "助手导航 · Navex");
 
             ImGui.Spacing();
             ImGui.TextColored(ColTextSoft, "岛内罐子选择");
@@ -578,9 +566,8 @@ public sealed partial class Plugin
 
         // Right Column: Top 自动化守护 (snug fit) + Bottom 实时运行状态 (fills remaining height)
         var isDynamic = config.Controller == TreasureController.Dynamic;
-        var isNavex = isDynamic && config.TreasureNavigation == Navigator.Navex;
         var hasNorth = config.EntryIsland == EntryIsland.North || config.AfterPot == CompletionAction.SingleWorldDualIsland;
-        var switchCount = 3 + (isNavex ? 1 : 0) + (isNavex && hasNorth ? 1 : 0);
+        var switchCount = 3 + (isDynamic && hasNorth ? 1 : 0);
         const float rightGap = 12f; // ImGui.Spacing() + ItemSpacing.Y
         var guardH = MathF.Min(bodyAvailY - 110f, 54f + switchCount * 44f);
         var liveH = MathF.Max(98f, bodyAvailY - guardH - rightGap);
@@ -590,18 +577,10 @@ public sealed partial class Plugin
         {
             ImGui.BeginDisabled(engine.Active);
 
-            if (isNavex)
-            {
-                var fb = config.NavigationFallback;
-                if (ToggleSwitch("##OvFb", "双导航容错", "Navex 受阻或未就绪时自动切换 vnavmesh", ref fb))
-                { config.NavigationFallback = fb; changed = true; }
-                ImGui.Separator();
-            }
-
-            if (isNavex && hasNorth)
+            if (isDynamic && hasNorth)
             {
                 var avoid = config.AvoidNorthReroll;
-                if (ToggleSwitch("##OvAvoid", "北岛避怪（首箱与续罐）", "线段几何检查 + 危险绕行 + 备用同等校验", ref avoid))
+                if (ToggleSwitch("##OvAvoid", "北岛避怪（首箱与续罐）", "线段几何检查 + 危险绕行 + 中转路线校验", ref avoid))
                 { config.AvoidNorthReroll = avoid; changed = true; }
                 ImGui.Separator();
             }
@@ -677,7 +656,7 @@ public sealed partial class Plugin
             if (BeginCard("##NotDynamic", new Vector2(avail.X, 150f), "当前非“助手自主寻宝”模式"))
             {
                 ImGui.TextWrapped(config.Controller == TreasureController.Bocchi
-                    ? "当前寻宝执行者为「Bocchi 寻宝」：寻宝、续罐及危险点均由 Bocchi 自身设置控制。如需使用本页的南北岛回营、双导航与北岛避怪功能，请在「运行总览」切换为「助手自主寻宝」。"
+                    ? "当前寻宝执行者为「Bocchi 寻宝」：寻宝、续罐及危险点均由 Bocchi 自身设置控制。如需使用本页的南北岛回营与北岛避怪功能，请在「运行总览」切换为「助手自主寻宝」。"
                     : "当前寻宝执行者为「助手旧路线（仅南岛）」：保留原南岛固定方向路线，危险区处理策略可在「恢复与战斗」页调整。");
                 ImGui.Spacing();
                 ImGui.BeginDisabled(engine.Active);
@@ -699,7 +678,6 @@ public sealed partial class Plugin
         const float leftGap = 12f; // ImGui.Spacing() + ItemSpacing.Y
         var topH = Math.Clamp(avail.Y * 0.54f, 250f, 296f);
         var botH = MathF.Max(180f, avail.Y - topH - leftGap);
-        var isNavex = config.TreasureNavigation == Navigator.Navex;
         var hasNorth = config.EntryIsland == EntryIsland.North || config.AfterPot == CompletionAction.SingleWorldDualIsland;
         var north = config.Northern ?? NorthOptions.Default;
         var (nCamp, nWind, nEscape, nSteps, nNinja, nSet, nCombat, nNear, nFar) = north;
@@ -710,7 +688,7 @@ public sealed partial class Plugin
             if (ToggleSwitch("##TrSouthCamp", "南岛续罐返回营地重新定位", "回营后按方向传送水晶洞窟 / 圣域 / 石塔", ref southCamp))
             { config.SouthReturnToCamp = southCamp; changed = true; }
 
-            if (isNavex && hasNorth)
+            if (hasNorth)
             {
                 ImGui.Separator();
                 if (ToggleSwitch("##TrNCamp", "北岛续罐回营地定位并传送", "营地探测后按西/西北/北分区传送水晶", ref nCamp)) changed = true;
@@ -728,7 +706,7 @@ public sealed partial class Plugin
             else
             {
                 ImGui.Spacing();
-                TextColoredWrapped(ColTextMuted, "北岛续罐选项在「北岛 / 南北轮换」且寻宝导航为 Navex 时启用。");
+                TextColoredWrapped(ColTextMuted, "北岛续罐选项在「北岛 / 南北轮换」 时启用。");
             }
         }
         EndCard();
@@ -737,7 +715,7 @@ public sealed partial class Plugin
 
         if (BeginCard("##CardNinja", new Vector2(colW, botH), "北岛续罐忍者隐遁（测试）", "仅续罐生效"))
         {
-            if (isNavex && hasNorth && config.AvoidNorthReroll)
+            if (hasNorth && config.AvoidNorthReroll)
             {
                 if (ToggleSwitch("##TrNinja", "开启危险区切忍者隐遁", "须填写有效套装编号，恢复套装须与原职业一致", ref nNinja))
                     changed = true;
@@ -775,7 +753,7 @@ public sealed partial class Plugin
             }
             else
             {
-                TextColoredWrapped(ColTextMuted, "需同时选择 Navex、包含北岛且开启右侧「北岛避怪」后可配置忍者隐遁。");
+                TextColoredWrapped(ColTextMuted, "需包含北岛且开启右侧「北岛避怪」后可配置忍者隐遁。");
             }
         }
         EndCard();
@@ -783,27 +761,12 @@ public sealed partial class Plugin
 
         ImGui.SameLine(0f, gap);
 
-        // Right Column: Avoidance & Dual-Nav Parameters
-        if (BeginCard("##CardAvoid", new Vector2(colW, avail.Y), "避怪与双导航参数", isNavex && hasNorth ? "首箱+续罐" : null))
+        // Right Column: Avoidance & Navex Parameters
+        if (BeginCard("##CardAvoid", new Vector2(colW, avail.Y), "避怪与导航参数", hasNorth ? "首箱+续罐" : null))
         {
             var innerW = ImGui.GetContentRegionAvail().X;
-            ImGui.TextColored(ColTextSoft, "自主寻宝导航");
-            var navIdx = (int)config.TreasureNavigation;
-            if (SegmentedControl("##TrNav", ["Navex（推荐）", "仅 vnavmesh"], ref navIdx, innerW))
-            {
-                config.TreasureNavigation = (Navigator)navIdx;
-                changed = true;
-            }
-
-            if (config.TreasureNavigation == Navigator.Navex)
-            {
-                ImGui.Spacing();
-                var fb = config.NavigationFallback;
-                if (ToggleSwitch("##TrFb", "双导航容错（Navex → vnavmesh）", "覆盖南北岛首箱/续罐与脱战地面投影", ref fb))
-                { config.NavigationFallback = fb; changed = true; }
-            }
-
-            if (isNavex && hasNorth)
+            ImGui.TextColored(ColTextSoft, "自主寻宝导航 · Navex");
+            if (hasNorth)
             {
                 ImGui.Separator();
                 var avoid = config.AvoidNorthReroll;
@@ -839,7 +802,7 @@ public sealed partial class Plugin
 
             ImGui.Spacing();
             ImGui.Separator();
-            TextColoredWrapped(ColTextMuted, "提示：估算范围基于本机 Bocchi 样本，无法保证完全不引怪。前往罐子 FATE 仍需 vnavmesh。");
+            TextColoredWrapped(ColTextMuted, "提示：估算范围基于本机 Bocchi 样本，无法保证完全不引怪。助手地面导航统一使用 Navex。");
         }
         EndCard();
 
@@ -1008,7 +971,7 @@ public sealed partial class Plugin
 
             ImGui.TextColored(ColTextSoft, "整轮寻宝超时退岛（秒，0 = 关闭）");
             ImGui.SameLine();
-            HelpMark("默认 600 秒。从 FATE 结束开始计时，首箱、续罐、绕行、切导航与复活共用此上限；超时等待脱战和导航停止后放弃本轮退岛。");
+            HelpMark("默认 600 秒。从 FATE 结束开始计时，首箱、续罐、绕行、重新规划与复活共用此上限；超时等待脱战和导航停止后放弃本轮退岛。");
             ImGui.SetNextItemWidth(innerW);
             var limit = (int)config.TreasureRoundSeconds;
             if (ImGui.InputInt("##RcLimit", ref limit, 60, 120)) { config.TreasureRoundSeconds = Math.Clamp(limit, 0, 7200); changed = true; }
@@ -1154,7 +1117,7 @@ public sealed partial class Plugin
         ImGui.PushStyleColor(ImGuiCol.Border, engine.Active ? stBorder : ColBorder);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(14f, 11f));
 
-        if (!ImGui.Begin("新月岛罐子助手 1.0.0.10###CrescentPotBridge", ref visible, flags))
+        if (!ImGui.Begin("新月岛罐子助手 1.0.0.11###CrescentPotBridge", ref visible, flags))
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -1182,7 +1145,7 @@ public sealed partial class Plugin
             }
             else
             {
-                ImGui.TextColored(ColTextMuted, "v1.0.0.10");
+                ImGui.TextColored(ColTextMuted, "v1.0.0.11");
             }
 
             ImGui.SameLine(14f + width - 44f);
@@ -1221,7 +1184,7 @@ public sealed partial class Plugin
             else if (config.Controller == TreasureController.Dynamic && engine.CandidateCount > 0)
             {
                 ImGui.TextColored(ColText, $"候选 {engine.CandidateCount}（排除 {engine.CandidateExclusions}）");
-                var navTag = config.TreasureNavigation.ToString();
+                var navTag = "Navex";
                 ImGui.SameLine(14f + width - ImGui.CalcTextSize(navTag).X);
                 ImGui.TextColored(ColTextMuted, navTag);
             }
