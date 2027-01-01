@@ -7,6 +7,11 @@ public sealed partial class AutomationEngine
     private bool Dynamic => options.Controller == TreasureController.Dynamic;
     private CandidateSearch? dynamicSearch;
     private Vector3 dynamicProbeOrigin, dynamicProgressPosition;
+    private Vector3? arrivedCandidate;
+    private bool probeMounted, retryOnFoot;
+    private int dismountAttempts;
+    internal bool PendingMountedRetry(GameSnapshot snapshot) =>
+        Dynamic && State==Phase.AwaitingHint && retryOnFoot && snapshot.CharacterId==character;
     private double dynamicStageAt, dynamicLastUse = -100, dynamicMoveAt, dynamicProgressAt, treasureNoBuffAt = -1;
     private double dynamicOwnershipAt;
     private int dynamicNavAttempts;
@@ -33,6 +38,7 @@ public sealed partial class AutomationEngine
         navigator=options.TreasureNavigation;
         blockedApproaches.Clear();recoveryAttempt=0;recoveryMoving=false;
         dynamicSearch = new(); dynamicSearch.Start(TargetIsland,continuation ? PotSide.Reroll : Side);
+        arrivedCandidate=null;retryOnFoot=false;
         if(!continuation) { dynamicOpenedObjects.Clear();dynamicLastUse=-100;dynamicSecondChance=false; }
         dynamicContinuation=continuation;reroll=continuation;treasureNoBuffAt=-1;
         dynamicStageAt=now;dynamicOwnershipAt=now;
@@ -84,44 +90,69 @@ public sealed partial class AutomationEngine
     {
         if(!DynamicReady(now) || now<nextAction)return;
         if(!SafeReadTravelState().IsIdle)return;
-        if(SouthRun && !game.Mounted && !host.SouthReady)return;
-        if(NorthRun && !host.NorthReady && !game.Mounted && (N.ReturnToCamp || N.UseNinja))return;
+        if(currentIsland==EntryIsland.North ? !host.NorthReady : !host.SouthReady)return;
+        if(host.NavigationBusy) { StopOwnNavigation();nextAction=now+1;return; }
+        if(arrivedCandidate is {} arrived && !CandidateSearch.Near(game.Position,arrived))
+        {
+            // The player may have drifted off the point while the item cooled down.
+            BeginDynamicMove(now);
+            return;
+        }
         if(Avoiding && !ClearAt(game.Position,now))
         {
             if(dynamicSearch?.Target is {} point && CandidateSearch.Near(game.Position,point))
                 BeginDynamicMove(now);
-            else AvoidNotice(now,"当前位置接近怪物，暂缓下坐骑和使用道具。");
+            else AvoidNotice(now,"当前位置接近怪物，暂缓使用道具。");
             return;
         }
-        if(game.Mounted) { host.Dismount();nextAction=now+2;return; }
-        if(host.NavigationBusy) { StopOwnNavigation();nextAction=now+1;return; }
+        if(State==Phase.AwaitingHint && retryOnFoot && game.Mounted)
+        {
+            if(dismountAttempts>=3) { Fault(now,"圣灵药超时后未能确认下坐骑，保留寻宝状态。");return; }
+            dismountAttempts++;
+            host.Dismount();
+            nextAction=now+2;
+            return;
+        }
         if(now-dynamicLastUse<6)return;
         ProbeId++;probeAt=now;dynamicProbeOrigin=game.Position;
         var reservedProbe=ProbeId;
-        var countedPoint=dynamicSearch!.MarkProbe(dynamicProbeOrigin);
+        probeMounted=game.Mounted;
+        retryOnFoot=false;
+        dismountAttempts=0;
         carrotAttempts++;
         // Reserve the waiting state before the native call. An immediate hint must
         // not arrive while the engine still looks as though no request is pending.
-        Change(Phase.AwaitingHint,now,"准备请求圣灵药，已记录本次使用位置，等待新的方向与距离提示确认。");
+        Change(Phase.AwaitingHint,now,probeMounted ? "保持骑乘使用圣灵药，等待新的方向与距离提示。" : "准备请求圣灵药，已记录本次使用位置，等待新的方向与距离提示确认。");
+        var previousUse=dynamicLastUse;
+        dynamicLastUse=now;
         if(!host.UseTreasureItem())
         {
             // An actual reply wins over an inconsistent host dispatch result.
             if(State!=Phase.AwaitingHint || ProbeId!=reservedProbe)return;
-            dynamicSearch.UndoUnsentProbe(countedPoint);
+            dynamicLastUse=previousUse;
             if(carrotAttempts>=4)Fault(now,"自主寻宝道具接口连续4次不可用，未发出请求，已停止并留岛。");
             else { nextAction=now+2;Change(Phase.Probe,now,"圣灵药请求接口暂不可用，等待后有限重试。"); }
             return;
         }
-        dynamicLastUse=now;
         if(State!=Phase.AwaitingHint || ProbeId!=reservedProbe)return;
-        TreasureDetail=$"候选{dynamicSearch.Count}个，已排除{dynamicSearch.ExcludedCount}个；当前点探测{dynamicSearch.TargetProbes}/3次；本次请求已发出，等待游戏提示确认。";
+        TreasureDetail=$"候选{dynamicSearch!.Count}个，已排除{dynamicSearch.ExcludedCount}个；当前点已确认探测{dynamicSearch.TargetProbes}/3次；本次请求已发出，等待游戏提示确认。";
         host.Notify(TreasureDetail);
     }
     private void TickDynamicHintWait(double now)
     {
+        if(retryOnFoot) { TickDynamicProbe(now);return; }
         if(!DynamicReady(now) || now-probeAt<=8)return;
         if(carrotAttempts>=4){Fault(now,"自主寻宝连续4次未收到对应的新提示，已停止并留岛。");return;}
         nextAction=Math.Max(now+1,dynamicLastUse+6);
+        if(probeMounted)
+        {
+            // Keep the original probe live through the grace period and dismount.
+            // Only a new dispatch replaces its ID. A late hint cancels the retry.
+            retryOnFoot=true;
+            TreasureDetail="骑乘使用圣灵药未收到提示，先复核安全状态，再步行重试。";
+            host.Notify(TreasureDetail);
+            return;
+        }
         Change(Phase.Probe,now,"本次道具未返回提示，有限重试，不重建候选点。");
     }
     private void HandleDynamicHint(TreasureHint hint,long run,long probe,double observedAt,double now)
@@ -165,12 +196,15 @@ public sealed partial class AutomationEngine
         }
         if(State!=Phase.AwaitingHint || observedAt<probeAt || dynamicSearch==null)return;
         // A moved character does not change the origin of this item's hint.
+        retryOnFoot=false;
         carrotAttempts=0;
         if(hint.Kind==HintKind.Found) { dynamicContinuation=false;dynamicSecondChance=false;BeginOpening(now);return; }
         if(hint.Distance==DistanceBand.Unknown)
         { Fault(now,"没有解析到本次提示的距离分段，已停止供检查，未猜测候选路线。");return; }
         dynamicContinuation=false;dynamicSecondChance=false;
         if(NorthRun && CampHint(now,hint))return;
+        // Requests without a direction provide no evidence against a candidate.
+        dynamicSearch.MarkProbe(dynamicProbeOrigin);
         var applied=dynamicSearch.Apply(dynamicProbeOrigin,hint);
         var distanceText=hint.Distance switch {DistanceBand.Close=>"很近",DistanceBand.Near=>"不远",DistanceBand.Far=>"稍远",DistanceBand.VeryFar=>"很远",_=>"未知"};
         TreasureDetail=$"{Routes.DirectionName(hint.Direction)} / {distanceText}：剩{dynamicSearch.Count}个候选，排除{dynamicSearch.ExcludedCount}个，当前点累计探测{dynamicSearch.TargetProbes}/3次。";
@@ -201,6 +235,7 @@ public sealed partial class AutomationEngine
     }
     private void BeginDynamicMove(double now)
     {
+        arrivedCandidate=null;
         leg=NorthLeg.None;
         if(Avoiding)
         {
@@ -228,6 +263,7 @@ public sealed partial class AutomationEngine
                 return;
             }
             StopOwnNavigation();nextAction=Math.Max(now+1,dynamicLastUse+6);
+            arrivedCandidate=destination;
             Change(Phase.Probe,now,"已核对候选点平面距离及高度，到位后使用道具。");return;
         }
         if(now-dynamicMoveAt>Math.Min(options.NavigationSeconds,90))
@@ -293,6 +329,7 @@ public sealed partial class AutomationEngine
         if(!game.InCombat && near is {} point && dynamicSearch!.Candidates.Contains(point) && CandidateSearch.Near(game.Position,point))
         {
             blockedApproaches.Remove(point);dynamicSearch.Select(game.Position);dynamicStageAt=now;
+            arrivedCandidate=point;
             nextAction=now+1;Change(Phase.Probe,now,"已实际接近保留候选，继续用药验证。");return;
         }
         TickAutomaticApproach(now);

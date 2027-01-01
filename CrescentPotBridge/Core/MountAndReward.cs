@@ -25,13 +25,14 @@ public sealed partial class AutomationEngine
     private void ResetMountWait(){mountRequests=0;mountWaitUntil=-1;bypassMount=false;}
     private bool PrepareMovementMount(double now,float distance)
     {
-        if(!options.UseMount || distance<=25 || bypassMount)return true;
+        if(!options.UseMount || distance<=25 || bypassMount || hidden)return true;
         if(game.Mounted)
         {
             if(mountRequests>0){host.Notify("已确认实际骑乘状态，开始导航。");mountRequests=0;}
             return true;
         }
         if(now<mountWaitUntil)return false;
+        if(NorthRun && host.ReadJob() is {Job:30,Hidden:true})return true;
         if(mountRequests>=3)
         {
             bypassMount=true;host.Notify("三次坐骑请求后仍未确认骑乘，本段改为步行，插件继续运行。");return true;

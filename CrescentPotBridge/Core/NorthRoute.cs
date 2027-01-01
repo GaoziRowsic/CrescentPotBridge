@@ -75,6 +75,7 @@ public sealed partial class AutomationEngine
     }
     private void NorthProbe(double now,string note,bool camp=false)
     {
+        arrivedCandidate=null;
         StopOwnNavigation();leg=camp?NorthLeg.CampProbe:NorthLeg.None;
         nextAction=Math.Max(now+1,dynamicLastUse+6);carrotAttempts=0;
         Change(Phase.Probe,now,note);

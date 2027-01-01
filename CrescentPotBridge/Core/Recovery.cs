@@ -211,7 +211,7 @@ public sealed partial class AutomationEngine
             if(Dynamic)
             {
                 if(dynamicSearch==null) { BeginDynamicSearch(now,false);return; }
-                dynamicOwnershipAt=now;treasureNoBuffAt=-1;carrotAttempts=0;
+                dynamicOwnershipAt=now;treasureNoBuffAt=-1;carrotAttempts=0;arrivedCandidate=null;
                 if(phaseBeforeDeath==Phase.Opening || phaseBeforeDeath==Phase.Moving && afterMovement==Phase.Opening)
                 { BeginMove(openingOrigin,Phase.Opening,now,"复活后返回已发现宝箱位置，继续确认交互结果。");return; }
                 if(SouthRun){BeginSouth(now);return;}

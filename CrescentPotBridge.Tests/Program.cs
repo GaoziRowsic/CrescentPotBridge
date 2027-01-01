@@ -2041,6 +2041,117 @@ Test("disabled mounting emits no mount requests while search remains functional"
     r.Host.MountAccepted=true;r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));r.Step();
     Check(r.Host.MountRequests==0 && r.Host.Moves.Count>0,"disabled mount was invoked");
 });
+Rig MountedProbe(EntryIsland island=EntryIsland.South,bool second=false,double deadline=600,bool backup=false)
+{
+    var r=new Rig();var zone=PotZones.For(island);
+    r.Host.Game=r.Host.Game with {Territory=zone.Territory,ActiveFates=[zone.SouthFate]};
+    r.Start(SelfTreasure(island) with {TreasureRoundSeconds=deadline,NavigationFallback=backup});
+    r.Until(Phase.Fighting);
+    r.Host.Game=r.Host.Game with {ActiveFates=[],HasTreasureStatus=true,Mounted=!second};
+    r.Until(Phase.AwaitingHint);
+    if(second)
+    {
+        r.Hint(new(HintKind.Found));SelfOpen(r,true);r.Host.PotObject=null;
+        r.Host.Game=r.Host.Game with {Mounted=true};
+        r.Hint(new(HintKind.SecondChance));r.Until(Phase.AwaitingHint);
+    }
+    Check(r.Host.Game.Mounted,"dismounted to use the item");
+    return r;
+}
+foreach(var island in new[]{EntryIsland.South,EntryIsland.North})
+foreach(var second in new[]{false,true})
+foreach(var backup in new[]{false,true})
+Test($"mounted probing {island} continuation={second} backup={backup} retains saddle until chest",()=>{
+    var r=MountedProbe(island,second,backup:backup);
+    var mounts=r.Host.MountRequests;var down=r.Host.Dismounts;
+    r.Host.MountAccepted=r.Host.AutoMountArrival=true;
+    if(backup)r.Host.PathFor=p=>[];
+    var truth=PotPoints.For(r.Host.Game.Territory,second?PotSide.Reroll:PotSide.South)[4];
+    var uses=r.Host.ItemUses;
+    for(int n=0;n<20 && r.Engine.State==Phase.AwaitingHint;n++)
+    {
+        var at=r.Time;
+        r.Hint(HintToward(truth,r.Host.Game.Position));
+        if(r.Engine.State==Phase.Opening)break;
+        r.Until(Phase.AwaitingHint);
+        Check(r.Time-at>=6 && r.Host.Game.Mounted && !r.Host.NavigationBusy,"probe too early, moving or on foot");
+    }
+    Check(r.Engine.State==Phase.Opening && r.Host.ItemUses>uses && r.Host.Dismounts==down &&
+        r.Host.MountRequests==mounts && (!backup || r.Host.BackupCalls>0),"unexpected remount or approach");
+    r.Host.PotObject=new(222,r.Host.Game.Position,2014742u,true,false,true);
+    r.Host.OnPotInteraction=()=>Check(!r.Host.Game.Mounted,"interacted while mounted");
+    SelfOpen(r);
+    Check(r.Host.Dismounts==down+1 && r.Engine.CoffersOpened==(second?2:1),"missing verified chest");
+});
+Test("mounted timeout keeps previous hint valid before and after dismount",()=>{
+    foreach(var after in new[]{false,true})
+    {
+        var r=MountedProbe();var id=r.Engine.ProbeId;
+        r.Step(9);Check(r.Engine.PendingMountedRetry(r.Host.Game) && r.Host.Game.Mounted,"missing late reply window");
+        if(after)r.Step();
+        Check(r.Host.Game.Mounted!=after,"unexpected dismount timing");
+        r.Hint(new(HintKind.Found));r.Step(3);
+        Check(r.Host.ItemUses==1 && r.Engine.ProbeId==id && !r.Engine.PendingMountedRetry(r.Host.Game),"late found duplicated request");
+        SelfOpen(r);Check(r.Engine.CoffersOpened==1,"late discovery lost");
+    }
+});
+Test("mounted timeout cannot exhaust a candidate without confirmed hints",()=>{
+    var r=MountedProbe();
+    r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));
+    r.Until(Phase.AwaitingHint);
+    var candidateCount=r.Engine.CandidateCount;var old=r.Engine.ProbeId;
+    r.Step(9);r.Step();r.Step(2);
+    Check(!r.Host.Game.Mounted && r.Host.Dismounts==1 && r.Engine.ProbeId==old+1,"no confirmed on-foot fallback");
+    r.Engine.HandleHint(new(HintKind.Found),r.Engine.RunId,old,r.Time,r.Time);
+    Check(r.Engine.State==Phase.AwaitingHint,"obsolete reply accepted");
+    r.Step(9);r.Until(Phase.AwaitingHint);
+    r.Hint(new(HintKind.Direction,Direction.North,DistanceBand.Close));
+    Check(r.Engine.CandidateExclusions==0 && r.Engine.CandidateCount<=candidateCount &&
+        r.Host.Notices.Any(s=>s.Contains("累计探测1/3")),"missing replies counted as failed probes");
+});
+Test("mounted retry waits for combat, travel and external navigation then stops at four uses",()=>{
+    var r=MountedProbe();r.Step(9);
+    r.Host.Game=r.Host.Game with {InCombat=true};r.Step(3);
+    r.Host.Game=r.Host.Game with {InCombat=false};r.Host.NavBusy=true;r.Step(3);
+    Check(r.Host.Game.Mounted && r.Host.ItemUses==1 && r.Host.NavBusy,"unsafe retry");
+    r.Host.NavBusy=false;r.Host.TravelBusyValue=true;r.Step(3);
+    Check(r.Host.Game.Mounted && r.Host.ItemUses==1,"travel interrupted by fallback");
+    r.Host.TravelBusyValue=false;r.Until(Phase.Faulted);
+    Check(r.Host.ItemUses==4 && r.Host.Dismounts==1 && r.Engine.CandidateExclusions==0,"unbounded fallback");
+});
+Test("mounted retry cannot reissue until a real dismount or exhaust the candidate",()=>{
+    var r=MountedProbe();r.Host.DismountAccepted=false;r.Until(Phase.Faulted);
+    Check(r.Host.Dismounts==3 && r.Host.ItemUses==1 && r.Engine.CandidateExclusions==0,"repeated item without dismount");
+});
+Test("walking start, one mount, no remount between consecutive probes",()=>{
+    var r=ReadySelf();var before=r.Host.MountRequests;
+    Check(!r.Host.Game.Mounted && r.Host.ItemUses==1,"started mounted");
+    r.Host.MountAccepted=r.Host.AutoMountArrival=true;
+    r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));
+    r.Until(Phase.AwaitingHint);
+    Check(r.Host.MountRequests==before+1 && r.Host.Game.Mounted,"failed to retain the first mount");
+    r.Hint(new(HintKind.Direction,Direction.North,DistanceBand.Close));r.Until(Phase.AwaitingHint);
+    Check(r.Host.MountRequests==before+1 && r.Host.Game.Mounted && r.Host.ItemUses==3,"unnecessary remount");
+});
+Test("mounted timeout never overrides a stop or extends the round",()=>{
+    var r=MountedProbe();r.Step(9);r.Engine.Stop(r.Time);r.Hint(new(HintKind.Found));r.Step(20);
+    Check(r.Engine.State==Phase.Idle && r.Host.ItemUses==1 && r.Host.Game.Mounted,"stopped probe resumed");
+    var a=MountedProbe(deadline:60);a.Step(9);a.Step();a.Step(2);a.Step(43);
+    Check(a.Engine.State==Phase.AbandoningTreasure && a.Engine.CoffersOpened==0,"fallback reset round deadline");
+});
+Test("mounted timeout near danger does not dismount or retry",()=>{
+    var r=MountedProbe(EntryIsland.North);r.Step(9);
+    r.Host.Zones=[new(r.Host.Game.Position,15)];r.Step(2);r.Step(2);
+    Check(r.Host.Game.Mounted && r.Host.ItemUses==1 && r.Engine.CandidateExclusions==0,"unsafe fallback");
+    r.Host.Zones.Clear();r.Step();r.Step(2);
+    Check(!r.Host.Game.Mounted && r.Host.ItemUses==2,"safe fallback failed");
+});
+Test("mounted arrival rechecks height before probing",()=>{
+    var r=MountedProbe();r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));
+    r.Until(Phase.Probe);r.Host.Game=r.Host.Game with {Position=r.Host.Game.Position+Vector3.UnitY*12};
+    r.Step(7);
+    Check(r.Engine.State==Phase.SearchingCandidates && r.Host.ItemUses==1 && r.Host.Game.Mounted,"probed wrong floor");
+});
 Test("mount instant success also waits until the next actual game snapshot",()=>{
     var r=ReadySelf();r.Host.MountAccepted=r.Host.AutoMountArrival=true;var moves=r.Host.Moves.Count;
     r.Hint(HintToward(PotPoints.For(1252,PotSide.South)[8],r.Host.Game.Position));r.Step();
@@ -2698,6 +2809,37 @@ Rig NorthNinja(bool success=true)
     r.Hint(new(HintKind.Direction,Direction.West,DistanceBand.Close));
     r.Until(Phase.AwaitingHint);return r;
 }
+Test("north short local movement keeps mount for probe",()=>{
+    var r=NorthSecond(new(ReturnToCamp:false));var p=r.Host.Game.Position;
+    r.Host.Game=r.Host.Game with {Mounted=true};var down=r.Host.Dismounts;
+    r.Hint(new(HintKind.Direction,Direction.West,DistanceBand.Close));r.Until(Phase.AwaitingHint);
+    Check(r.Host.Game.Mounted && r.Host.Dismounts==down && Vector3.Distance(p,r.Host.Game.Position) is >0 and <=25,"short probe dismounted");
+});
+Test("ninja dismount overrides mounted probe and hidden probe remains on foot",()=>{
+    var r=NorthSecond(new(ReturnToCamp:false,UseNinja:true,NinjaSet:2));
+    r.Host.Game=r.Host.Game with {Mounted=true};var down=r.Host.Dismounts;
+    r.Host.Zones=[new(r.Host.Game.Position+Vector3.UnitX*15,12)];
+    r.Hint(new(HintKind.Direction,Direction.West,DistanceBand.Close));r.Step();
+    Check(!r.Host.Game.Mounted && r.Host.Dismounts==down+1 && r.Host.Swaps==0,"did not dismount before switching");
+    r.Until(Phase.AwaitingHint);var mounts=r.Host.MountRequests;
+    Check(r.Host.Hides==1 && r.Host.Job.Hidden,"hide not confirmed");
+    r.Hint(new(HintKind.Direction,Direction.West,DistanceBand.Close));r.Until(Phase.AwaitingHint);
+    Check(r.Host.Hides==1 && r.Host.Job.Hidden && r.Host.MountRequests==mounts,"probe broke stealth");
+});
+foreach(var backup in new[]{false,true})
+Test($"north hidden long route does not mount backup={backup}",()=>{
+    var r=NorthSecond(new(ReturnToCamp:false,UseNinja:true,NinjaSet:2,RefinementSteps:0),backup:backup);
+    var point=PotPoints.For(1346,PotSide.Reroll)[4];
+    var p=r.Host.Game.Position;var requests=r.Host.MountRequests;var moves=r.Host.Moves.Count;
+    r.Host.MountAccepted=r.Host.AutoMountArrival=true;
+    if(backup)r.Host.PathFor=_=>[];
+    r.Host.Zones=[new(p+Vector3.UnitX*25,12)];
+    r.Hint(HintToward(point,p));
+    for(int i=0;i<30 && r.Host.Moves.Count==moves;i++)r.Step();
+    Check(r.Host.Job.Hidden && r.Host.Hides==1 && r.Host.MountRequests==requests &&
+        r.Host.Moves.Count>moves && Vector3.Distance(p,r.Host.Moves[^1])>25 &&
+        r.Host.MoveEngines[^1]==(backup?Navigator.Vnavmesh:Navigator.Navex),"hidden long route failed");
+});
 Test("ninja verifies hide and restores supplied job after coffer",()=>{
     var r=NorthNinja();
     Check(r.Host.Job==new JobState(2,30,true) && r.Host.Hides==1,"hide not confirmed");
@@ -5437,7 +5579,9 @@ sealed class FakeHost : IAutomationHost
     public bool MountAccepted,AutoMountArrival;
     public int MountRequests;
     public bool TryMount(){MountRequests++;if(MountAccepted && AutoMountArrival)Game=Game with {Mounted=true};return MountAccepted;}
-    public void Dismount()=>Game=Game with {Mounted=false};
+    public int Dismounts;
+    public bool DismountAccepted=true;
+    public void Dismount(){Dismounts++;if(DismountAccepted)Game=Game with {Mounted=false};}
     public bool ItemAgentAvailable=true,ItemReturnsFalseAfterCall;
     public Action? OnItemRequested;
     public bool UseTreasureItem() { if(!ItemAgentAvailable)return false;ItemUses++;OnItemRequested?.Invoke();return !ItemReturnsFalseAfterCall; }

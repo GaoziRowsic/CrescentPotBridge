@@ -158,7 +158,7 @@ public sealed partial class AutomationEngine
             if(breadcrumbs.Count>32)breadcrumbs.RemoveAt(0);
         }
         if(WaitingForGearRestore)return RestoreGear(now);
-        if(!canNinja || State==Phase.AwaitingHint)return false;
+        if(!canNinja || (State==Phase.AwaitingHint && !retryOnFoot))return false;
         if(hideFailed)return RestoreGear(now);
         var job=host.ReadJob();
         var near=rawZones!.Any(z=>!z.HideUnsafe && Math.Abs(z.Center.Y-game.Position.Y)<=8 &&

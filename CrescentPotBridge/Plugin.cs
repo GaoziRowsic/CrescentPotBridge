@@ -100,7 +100,7 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             ? $"南北岛轮换，每区重试上限{config.ReentryRetries}次，比较返回后额外重试上限{config.ComparisonRetries}次"
             : $"固定岛循环，每轮重试上限{config.ReentryRetries}次";
         var navigation = config.Controller == TreasureController.Dynamic ? $"自主寻宝导航 {config.TreasureNavigation}。" : "";
-        Notify($"罐子助手1.0.0.9已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
+        Notify($"罐子助手1.0.0.10已加载，{cycle}，长等待阈值{config.LongWaitSeconds:0}秒。{navigation}未自动启动。");
     }
 
     private void Open() => visible = true;
@@ -241,7 +241,8 @@ public sealed partial class Plugin : IDalamudPlugin, IAutomationHost
             if (engine.Active && drEntryLog.IsArmed) PollDrEntryLog(now);
             // Consume queued expiry/continuation before a missing box or a transient
             // status change can settle the old request in this same frame.
-            if(engine.State is Phase.Opening or Phase.AwaitingSecondChance &&
+            // A late mounted hint queued before the on-foot retry still belongs to the old probe.
+            if((engine.State is Phase.Opening or Phase.AwaitingSecondChance || engine.PendingMountedRetry(game)) &&
                 game.Ready && game.LoggedIn && !game.Dead && !game.Zoning &&
                 game.Territory==PotZones.For(engine.RunningIsland).Territory)
                 DrainTreasureHints(now);
